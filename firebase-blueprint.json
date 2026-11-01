@@ -254,6 +254,9 @@
     "/links/{link_id}": {
       "schema": { "$ref": "#/entities/Link" },
       "description": "Public and managed links"
+    },
+    "/test/connection": {
+      "description": "Connectivity test document for verifying Firestore connectivity on boot"
     }
   }
 }

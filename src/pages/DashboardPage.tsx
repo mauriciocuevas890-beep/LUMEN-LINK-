@@ -67,6 +67,7 @@ import { CapturedLeadsViewer } from '../components/CapturedLeadsViewer';
 import { CustomDomainSettings } from '../components/CustomDomainSettings';
 import { VideoEmbedSettings } from '../components/VideoEmbedSettings';
 import { LanguageSettingsEditor } from '../components/LanguageSettingsEditor';
+import { BackupRestoreManager } from '../components/BackupRestoreManager';
 import { THEME_PRESETS } from '../utils/themePresets';
 import { PREMADE_PROFILE_TEMPLATES } from '../utils/premadeTemplates';
 import { CURATED_BACKGROUND_PRESETS, CURATED_CARD_TEMPLATES } from '../utils/imageUpload';
@@ -81,7 +82,7 @@ import { copyToClipboard } from '../utils/clipboard';
 export function DashboardPage() {
   const navigate = useNavigate();
   const { currentUser, profile, signOut, updateTheme, updateVCard, updateBasicProfile, updateFullProfile, updateModules, refreshProfile, loading, isAdmin } = useAuth();
-  const { clients, loading: clientsLoading, addClient, updateClient, assignClientEmail, unlinkClientEmail, deleteClient, checkUsernameAvailable } = useClients(currentUser?.uid);
+  const { clients, loading: clientsLoading, addClient, updateClient, assignClientEmail, unlinkClientEmail, deleteClient, checkUsernameAvailable } = useClients(currentUser?.uid, isAdmin);
 
   // Active profile selection: 'main' (own profile) or clientId
   const [activeClientId, setActiveClientId] = useState<string>('main');
@@ -89,8 +90,8 @@ export function DashboardPage() {
   // Currently active client object (if not 'main')
   const activeClient = activeClientId !== 'main' ? clients.find((c) => c.id === activeClientId) || null : null;
 
-  // Tabs: 'clients' | 'media' | 'links' | 'appearance' | 'vcard' | 'domain' | 'language'
-  const [activeTab, setActiveTab] = useState<'clients' | 'media' | 'links' | 'appearance' | 'vcard' | 'domain' | 'language'>('clients');
+  // Tabs: 'clients' | 'media' | 'links' | 'appearance' | 'vcard' | 'domain' | 'language' | 'backup'
+  const [activeTab, setActiveTab] = useState<'clients' | 'media' | 'links' | 'appearance' | 'vcard' | 'domain' | 'language' | 'backup'>('clients');
 
   // Multi-profile Links hook: scoped by profileId
   const {
@@ -1147,6 +1148,20 @@ export function DashboardPage() {
             >
               <Languages className="w-4 h-4" />
               <span>Idioma</span>
+            </button>
+
+            {/* Tab Copia de Seguridad */}
+            <button
+              id="tab-backup-btn"
+              onClick={() => setActiveTab('backup')}
+              className={`flex-1 min-w-[135px] py-3 px-3 text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${
+                activeTab === 'backup'
+                  ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>Copia de Seguridad</span>
             </button>
           </div>
 
@@ -2258,14 +2273,26 @@ export function DashboardPage() {
                     </p>
                   </div>
 
-                  <button
-                    id="open-new-client-modal-btn"
-                    onClick={() => setIsNewClientModalOpen(true)}
-                    className="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20 self-start sm:self-auto flex-shrink-0"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Nuevo Cliente</span>
-                  </button>
+                  <div className="flex items-center gap-2 self-start sm:self-auto flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('backup')}
+                      className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 font-bold text-xs transition-all flex items-center justify-center gap-2 border border-emerald-500/30 cursor-pointer"
+                      title="Descargar o restaurar copia de seguridad"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Copia de Seguridad</span>
+                    </button>
+
+                    <button
+                      id="open-new-client-modal-btn"
+                      onClick={() => setIsNewClientModalOpen(true)}
+                      className="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Nuevo Cliente</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Metrics */}
@@ -2719,6 +2746,19 @@ export function DashboardPage() {
               </div>
             </div>
           )}
+
+          {/* ======================================================== */}
+          {/* TAB: COPIA DE SEGURIDAD Y RESTAURACIÓN */}
+          {/* ======================================================== */}
+          {activeTab === 'backup' && (
+            <BackupRestoreManager
+              onDataRestored={() => {
+                setSaveSuccessMsg('¡Copia de seguridad restaurada con éxito!');
+                setTimeout(() => setSaveSuccessMsg(null), 4000);
+                refreshProfile();
+              }}
+            />
+          )}
         </div>
 
         {/* Right Column: Interactive Live Device Simulator (Sticky on Tablet & Desktop) */}
@@ -2790,8 +2830,14 @@ export function DashboardPage() {
 
       {/* Mobile Preview Modal */}
       {showMobilePreviewModal && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150">
-          <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl w-full max-w-sm sm:max-w-md h-[92dvh] sm:h-auto sm:max-h-[90vh] flex flex-col overflow-hidden shadow-2xl pb-safe">
+        <div
+          onClick={() => setShowMobilePreviewModal(false)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl w-full max-w-sm sm:max-w-md h-[92dvh] sm:h-auto sm:max-h-[90vh] flex flex-col overflow-hidden shadow-2xl pb-safe"
+          >
             {/* Grab handle on mobile */}
             <div className="w-10 h-1 bg-slate-700 rounded-full mx-auto mt-2.5 sm:hidden" />
             <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between">
@@ -2800,10 +2846,12 @@ export function DashboardPage() {
                 <span>Simulador en Tiempo Real</span>
               </span>
               <button
+                type="button"
                 onClick={() => setShowMobilePreviewModal(false)}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold"
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1 cursor-pointer transition-all"
               >
-                Cerrar
+                <X className="w-3.5 h-3.5" />
+                <span>Cerrar</span>
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-2 sm:p-3">

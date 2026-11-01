@@ -1,9 +1,169 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Permit read and write operations for digital business cards, onboarding, and client portals
+
+    // Default deny: Block all unspecified paths
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    // Master Administrator emails with verified status
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email in [
+          'mauriciocuevas890@gmail.com',
+          'maurinini@gmail.com',
+          'mauri_cuevas@outlook.com'
+        ]
+      );
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.username is string && data.username.size() > 0 && data.username.size() <= 60 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 150)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 1500)) &&
+             (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 600000)) &&
+             // Prevent unauthorized privilege escalation to admin
+             (!('role' in data) || data.role != 'admin' || isAdmin()) &&
+             (!('isAdmin' in data) || data.isAdmin != true || isAdmin());
+    }
+
+    function isValidProfile(data) {
+      return data.ownerUid is string && data.ownerUid.size() > 0 && data.ownerUid.size() <= 128 &&
+             data.username is string && data.username.size() > 0 && data.username.size() <= 60 &&
+             (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 150)) &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 150)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 1500)) &&
+             (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 600000));
+    }
+
+    function isValidUsername(data) {
+      return data.username is string && data.username.size() > 0 && data.username.size() <= 60 &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128;
+    }
+
+    function isValidLink(data) {
+      return data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+             data.url is string && data.url.size() > 0 && data.url.size() <= 2500;
+    }
+
+    // --- Users Collection ---
+    match /users/{userId} {
+      // Public profile reading & username availability lookup
+      allow get, list: if true;
+
+      // Registration & creation
+      allow create: if isSignedIn() &&
+                    (request.auth.uid == userId || isAdmin()) &&
+                    isValidUser(incoming());
+
+      // Profile edits: Owner or Admin can update full profile.
+      // Unauthenticated visitors can ONLY append a contact lead to capturedLeads.
+      allow update: if (
+        isSignedIn() &&
+        (request.auth.uid == userId || isAdmin()) &&
+        isValidUser(incoming())
+      ) || (
+        incoming().diff(existing()).affectedKeys().hasOnly(['capturedLeads'])
+      );
+
+      // Deletion strictly reserved for the owner or Admin
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // --- Managed Client Profiles Collection ---
+    match /profiles/{profileId} {
+      // Public profile reading for NFC cards & client portfolio listing
+      allow get, list: if true;
+
+      // Creation by account owner or Admin
+      allow create: if isSignedIn() &&
+                    (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+                    isValidProfile(incoming());
+
+      // Updates: Owner, assigned client account, or Admin can update full profile.
+      // Unauthenticated visitors can ONLY append a contact lead to capturedLeads.
+      allow update: if (
+        isSignedIn() && (
+          resource.data.ownerUid == request.auth.uid ||
+          (resource.data.clientUid != null && resource.data.clientUid == request.auth.uid) ||
+          (resource.data.clientEmail != null && request.auth.token.email == resource.data.clientEmail) ||
+          isAdmin()
+        ) && isValidProfile(incoming())
+      ) || (
+        incoming().diff(existing()).affectedKeys().hasOnly(['capturedLeads'])
+      );
+
+      // Deletion by owner or Admin
+      allow delete: if isSignedIn() &&
+                    (resource.data.ownerUid == request.auth.uid || isAdmin());
+    }
+
+    // --- Unique Username Registry Collection ---
+    match /usernames/{username} {
+      // Public reading to resolve URLs and check handle availability
+      allow get, list: if true;
+
+      // Reservation by the authenticated user or Admin
+      allow create: if isSignedIn() &&
+                    (incoming().uid == request.auth.uid || isAdmin()) &&
+                    isValidUsername(incoming());
+
+      // Updates by the handle owner or Admin
+      allow update: if isSignedIn() &&
+                    (resource.data.uid == request.auth.uid || isAdmin()) &&
+                    incoming().uid == resource.data.uid &&
+                    isValidUsername(incoming());
+
+      // Release username
+      allow delete: if isSignedIn() &&
+                    (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    // --- Links Collection ---
+    match /links/{linkId} {
+      // Public links reading for cards and profiles
+      allow get, list: if true;
+
+      // Creation by the link owner or Admin
+      allow create: if isSignedIn() &&
+                    (incoming().uid == request.auth.uid || isAdmin()) &&
+                    isValidLink(incoming());
+
+      // Updates by link owner or Admin
+      allow update: if isSignedIn() &&
+                    (resource.data.uid == request.auth.uid || isAdmin()) &&
+                    isValidLink(incoming());
+
+      // Deletion by link owner or Admin
+      allow delete: if isSignedIn() &&
+                    (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    // --- Connectivity Health Check Doc ---
+    match /test/connection {
+      allow get: if true;
     }
   }
 }

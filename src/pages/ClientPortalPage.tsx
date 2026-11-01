@@ -38,6 +38,7 @@ import {
   Sliders,
   Video,
   Languages,
+  X,
 } from 'lucide-react';
 import { doc, getDoc, updateDoc, setDoc, collection, query, where, getDocs, addDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase/config';
@@ -1023,12 +1024,26 @@ export function ClientPortalPage() {
               {copiedUrl ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
             </button>
 
+            {/* Mobile Simulator Preview Button */}
+            <button
+              type="button"
+              onClick={() => setShowMobilePreview(true)}
+              className="lg:hidden p-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 transition-all flex items-center gap-1.5 text-xs font-bold cursor-pointer"
+              title="Abrir simulador en tiempo real"
+            >
+              <Smartphone className="w-4 h-4 text-emerald-400" />
+              <span className="hidden sm:inline">Simulador</span>
+            </button>
+
             <Link
-              to={`/${profileData.username}`}
-              title="Abrir página pública"
-              className="p-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-400 border border-sky-500/40 transition-all"
+              to={`/${profileData.username}?preview=true`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Abrir página pública en una nueva pestaña"
+              className="p-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-400 border border-sky-500/40 transition-all flex items-center gap-1.5 text-xs font-bold"
             >
               <ExternalLink className="w-4 h-4" />
+              <span className="hidden sm:inline">Página Pública</span>
             </Link>
 
             <PWAInstallButton />
@@ -2313,6 +2328,60 @@ export function ClientPortalPage() {
           }
         }}
       />
+
+      {/* Mobile Simulator Preview Modal */}
+      {showMobilePreview && (
+        <div
+          onClick={() => setShowMobilePreview(false)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl w-full max-w-sm sm:max-w-md h-[92dvh] sm:h-auto sm:max-h-[90vh] flex flex-col overflow-hidden shadow-2xl pb-safe"
+          >
+            {/* Grab handle on mobile */}
+            <div className="w-10 h-1 bg-slate-700 rounded-full mx-auto mt-2.5 sm:hidden" />
+            <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between">
+              <span className="text-sm font-bold text-white flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-sky-400" />
+                <span>Simulador en Tiempo Real</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMobilePreview(false)}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1 cursor-pointer transition-all"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cerrar</span>
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2 sm:p-3">
+              <div className="rounded-2xl overflow-hidden border border-slate-800 shadow-inner">
+                <ProfileView
+                  profile={livePreviewProfile}
+                  links={links}
+                  isPreview={true}
+                  onEditAvatar={() => {
+                    setShowMobilePreview(false);
+                    setActiveTab('editor');
+                    setEditorSection('media');
+                  }}
+                  onEditCardTemplate={() => {
+                    setShowMobilePreview(false);
+                    setActiveTab('editor');
+                    setEditorSection('media');
+                  }}
+                  onEditBackground={() => {
+                    setShowMobilePreview(false);
+                    setActiveTab('editor');
+                    setEditorSection('media');
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de confirmación para eliminar enlace */}
       {linkToDeleteId && (

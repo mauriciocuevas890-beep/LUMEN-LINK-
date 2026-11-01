@@ -31,8 +31,10 @@ export function useLinks(uid?: string | null, profileId: string = 'main') {
 
     setLoading(true);
     const linksRef = collection(db, 'links');
-    // Query links belonging to this user
-    const q = query(linksRef, where('uid', '==', uid));
+    // If managing a specific client profile, query by profileId so all admins can view/edit it
+    const q = (profileId && profileId !== 'main')
+      ? query(linksRef, where('profileId', '==', profileId))
+      : query(linksRef, where('uid', '==', uid));
 
     const unsubscribe = onSnapshot(
       q,
@@ -44,19 +46,17 @@ export function useLinks(uid?: string | null, profileId: string = 'main') {
 
           // Match links for this profile
           if (profileId === 'main') {
-            if (itemProfileId === 'main') {
+            if (!data.profileId || itemProfileId === 'main') {
               items.push({
                 id: docSnap.id,
                 ...data,
               });
             }
           } else {
-            if (itemProfileId === profileId) {
-              items.push({
-                id: docSnap.id,
-                ...data,
-              });
-            }
+            items.push({
+              id: docSnap.id,
+              ...data,
+            });
           }
         });
         // Sort items by order ascending

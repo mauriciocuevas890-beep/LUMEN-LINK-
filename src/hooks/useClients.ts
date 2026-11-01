@@ -19,12 +19,12 @@ import { PREMADE_PROFILE_TEMPLATES } from '../utils/premadeTemplates';
 import { handleFirestoreError, OperationType } from '../utils/firestore-error';
 import { cleanFirestoreData } from '../utils/cleanFirestoreData';
 
-export function useClients(ownerUid?: string | null) {
+export function useClients(ownerUid?: string | null, isAdmin: boolean = false) {
   const [clients, setClients] = useState<ClientProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Real-time listener for all clients managed by this owner
+  // Real-time listener for all clients: if admin, listens to all profiles across the business
   useEffect(() => {
     if (!ownerUid) {
       setClients([]);
@@ -34,7 +34,9 @@ export function useClients(ownerUid?: string | null) {
 
     setLoading(true);
     const profilesRef = collection(db, 'profiles');
-    const q = query(profilesRef, where('ownerUid', '==', ownerUid));
+    const q = isAdmin
+      ? query(profilesRef)
+      : query(profilesRef, where('ownerUid', '==', ownerUid));
 
     const unsubscribe = onSnapshot(
       q,
@@ -60,7 +62,7 @@ export function useClients(ownerUid?: string | null) {
     );
 
     return () => unsubscribe();
-  }, [ownerUid]);
+  }, [ownerUid, isAdmin]);
 
   // Check username availability for new client
   const checkUsernameAvailable = async (username: string): Promise<boolean> => {

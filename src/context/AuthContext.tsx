@@ -148,7 +148,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       // Ensure super-admin role is always synchronized for master administrators
       if (isSuperAdminEmail(user.email)) {
-        if (loadedProfile && loadedProfile.role !== 'admin') {
+        if (!loadedProfile) {
+          const safeEmail = user.email || '';
+          const rawHandle = (safeEmail.split('@')[0] || 'admin').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+          const newAdminUser: UserProfile = {
+            uid: user.uid,
+            email: safeEmail,
+            username: rawHandle,
+            displayName: user.displayName || 'Administrador',
+            bio: 'Administrador Maestro',
+            role: 'admin',
+            theme_preferences: DEFAULT_THEME,
+            vcard_details: {
+              enabled: true,
+              fullName: user.displayName || 'Administrador',
+              showQuickCall: true,
+            },
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          await setDoc(userDocRef, cleanFirestoreData(newAdminUser), { merge: true });
+          loadedProfile = newAdminUser;
+        } else if (loadedProfile.role !== 'admin') {
           await setDoc(userDocRef, { role: 'admin' }, { merge: true });
           loadedProfile = { ...loadedProfile, role: 'admin' };
         }

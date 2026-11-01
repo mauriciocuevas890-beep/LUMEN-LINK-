@@ -6,8 +6,14 @@ import {
   doc,
   getDocFromServer,
   memoryLocalCache,
+  setLogLevel,
 } from 'firebase/firestore';
 import firebaseLocalConfig from '../../firebase-applet-config.json';
+
+// Suppress transient initial handshake retry warnings
+try {
+  setLogLevel('error');
+} catch (_) {}
 
 // Explicit configuration for lumen-link-nfc-cards with environment override support
 export const firebaseConfig = {
@@ -31,26 +37,20 @@ export const db = (() => {
       ? firebaseConfig.firestoreDatabaseId
       : undefined;
 
+  const settings = {
+    experimentalAutoDetectLongPolling: true,
+    localCache: memoryLocalCache(),
+  };
+
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-        localCache: memoryLocalCache(),
-      },
-      databaseId
-    );
+    return databaseId
+      ? initializeFirestore(app, settings, databaseId)
+      : initializeFirestore(app, settings);
   } catch {
     try {
-      return initializeFirestore(
-        app,
-        {
-          experimentalForceLongPolling: true,
-        },
-        databaseId
-      );
-    } catch {
       return databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+    } catch {
+      return getFirestore(app);
     }
   }
 })();

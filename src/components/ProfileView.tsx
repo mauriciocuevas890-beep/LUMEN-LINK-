@@ -127,7 +127,7 @@ export function ProfileView({
     try {
       const profileId = (profile as any).id || profile.uid;
       const isClientDoc = (profile as any).ownerUid !== undefined;
-      const collectionName = isClientDoc ? 'client_profiles' : 'users';
+      const collectionName = isClientDoc ? 'profiles' : 'users';
       if (profileId) {
         const docRef = doc(db, collectionName, profileId);
         await updateDoc(docRef, {
