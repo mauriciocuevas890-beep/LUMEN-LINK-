@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { Sparkles, Mail, Lock, AlertCircle, ArrowRight, Eye, EyeOff, Copy, Check, ExternalLink } from 'lucide-react';
+import { Sparkles, Mail, Lock, AlertCircle, ArrowRight, Eye, EyeOff, Copy, Check, ExternalLink, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export function AuthPage() {
@@ -224,47 +224,38 @@ export function AuthPage() {
           )}
 
           {unauthorizedDomain && (
-            <div className="mb-5 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-3">
-              <div className="flex items-start gap-2 font-semibold text-amber-300">
+            <div className="mb-5 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-3 relative animate-fadeIn">
+              <button
+                type="button"
+                onClick={() => setUnauthorizedDomain(null)}
+                className="absolute top-3 right-3 text-amber-400/80 hover:text-white p-1 rounded-lg hover:bg-amber-500/20 transition-all cursor-pointer"
+                title="Cerrar aviso"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="flex items-start gap-2 font-semibold text-amber-300 pr-6">
                 <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                <span>Autorizar dominios para Google Sign-In</span>
+                <span>Autorizar {unauthorizedDomain} para Google Sign-In</span>
               </div>
               <p className="text-[11px] leading-relaxed text-amber-200/90">
-                Firebase requiere agregar ambos dominios (desarrollo y vista previa compartida) en la lista de dominios autorizados:
+                Para iniciar sesión con Google en este dominio, Firebase requiere agregarlo a su lista de dominios autorizados:
               </p>
 
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 bg-slate-950/80 p-2 rounded-xl border border-amber-500/20 font-mono text-[11px] text-amber-100 justify-between">
-                  <span className="truncate select-all">ais-dev-44bke3m56lrdlhkirnzrjn-340223326098.us-west2.run.app</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText('ais-dev-44bke3m56lrdlhkirnzrjn-340223326098.us-west2.run.app');
-                      setCopiedDomain(true);
-                      setTimeout(() => setCopiedDomain(false), 2500);
-                    }}
-                    className="px-2 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg flex items-center gap-1 font-sans font-semibold text-[10px] transition-all flex-shrink-0"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>Copiar dev</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 bg-slate-950/80 p-2 rounded-xl border border-amber-500/20 font-mono text-[11px] text-amber-100 justify-between">
-                  <span className="truncate select-all">ais-pre-44bke3m56lrdlhkirnzrjn-340223326098.us-west2.run.app</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText('ais-pre-44bke3m56lrdlhkirnzrjn-340223326098.us-west2.run.app');
-                      setCopiedDomain(true);
-                      setTimeout(() => setCopiedDomain(false), 2500);
-                    }}
-                    className="px-2 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg flex items-center gap-1 font-sans font-semibold text-[10px] transition-all flex-shrink-0"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>Copiar pre</span>
-                  </button>
-                </div>
+              <div className="flex items-center gap-2 bg-slate-950/80 p-2.5 rounded-xl border border-amber-500/20 font-mono text-[11px] text-amber-100 justify-between">
+                <span className="truncate select-all font-bold">{unauthorizedDomain}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(unauthorizedDomain);
+                    setCopiedDomain(true);
+                    setTimeout(() => setCopiedDomain(false), 2500);
+                  }}
+                  className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg flex items-center gap-1 font-sans font-semibold text-[10px] transition-all flex-shrink-0 cursor-pointer"
+                >
+                  {copiedDomain ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedDomain ? '¡Copiado!' : 'Copiar Dominio'}</span>
+                </button>
               </div>
 
               <div className="flex flex-col gap-2 pt-1">
@@ -283,7 +274,7 @@ export function AuthPage() {
               </div>
 
               <div className="pt-2 border-t border-amber-500/20 text-[11px] text-slate-300">
-                💡 <strong>Acceso inmediato:</strong> El registro con <strong>Correo y Contraseña</strong> (abajo) funciona sin requerir autorizar dominios.
+                💡 <strong>Acceso inmediato:</strong> Puedes iniciar sesión con tu <strong>Correo y Contraseña</strong> arriba directamente sin esperar autorizaciones.
               </div>
             </div>
           )}

@@ -1036,7 +1036,7 @@ export function ClientPortalPage() {
             </button>
 
             <Link
-              to={`/${profileData.username}?preview=true`}
+              to={`/${profileData.username}`}
               target="_blank"
               rel="noopener noreferrer"
               title="Abrir página pública en una nueva pestaña"

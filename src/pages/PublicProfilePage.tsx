@@ -6,8 +6,7 @@ import { UserProfile, LinkItem, ClientProfile } from '../types';
 import { ProfileView } from '../components/ProfileView';
 import { ProfileSkeleton } from '../components/ProfileSkeleton';
 import { PullToRefresh } from '../components/PullToRefresh';
-import { Compass, ArrowLeft } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { Compass } from 'lucide-react';
 import {
   sanitizeUsername,
   getCachedProfileSync,
@@ -19,7 +18,6 @@ export function PublicProfilePage() {
   const { username } = useParams<{ username: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { currentUser, isAdmin } = useAuth();
 
   // Target handle from path param or query params (?u=..., ?username=..., ?p=..., ?profile=...)
   const targetUsername =
@@ -568,43 +566,14 @@ export function PublicProfilePage() {
     );
   }
 
-  // Check if current visitor has permissions to return to editor
-  const isPreviewMode = searchParams.get('preview') === 'true';
-  const isOwner = Boolean(
-    currentUser &&
-    profile &&
-    (currentUser.uid === profile.uid || (profile.email && currentUser.email === profile.email))
-  );
-  const canShowReturnBanner = isPreviewMode || isOwner || isAdmin;
-
   // Render Full Public Profile View with Pull-To-Refresh gesture support
+  // 100% focused on profile info: no menu buttons, no panel return, no promotional widgets
   return (
     <PullToRefresh
       onRefresh={handlePullToRefresh}
       lastUpdated={lastUpdated}
       className="min-h-screen w-full relative"
     >
-      {canShowReturnBanner && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2 rounded-full bg-slate-900/95 text-white border border-slate-700/80 shadow-2xl backdrop-blur-md text-xs font-semibold animate-in fade-in slide-in-from-top duration-200">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-          <span className="text-slate-300 hidden sm:inline">Vista Previa</span>
-          <span className="text-slate-600 hidden sm:inline">|</span>
-          <button
-            type="button"
-            onClick={() => {
-              if (window.history.length > 1) {
-                navigate(-1);
-              } else {
-                navigate(isAdmin ? '/dashboard' : '/client');
-              }
-            }}
-            className="text-sky-400 hover:text-sky-300 font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Volver al Editor</span>
-          </button>
-        </div>
-      )}
       <ProfileView profile={profile} links={links} isPreview={false} isLinksLoading={linksLoading} />
     </PullToRefresh>
   );
