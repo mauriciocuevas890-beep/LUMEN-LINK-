@@ -50,6 +50,9 @@ import {
   Server,
   Sliders,
   Languages,
+  Lock,
+  Unlock,
+  Wand2,
 } from 'lucide-react';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
@@ -75,9 +78,10 @@ import { downloadVCard, generateAndDownloadVCF, parseVCardString } from '../util
 import { cleanFirestoreData } from '../utils/cleanFirestoreData';
 import { LinkPresetsSelector } from '../components/LinkPresetsSelector';
 import { LinkPreset } from '../utils/linkPresets';
-import { ThemePreferences, VCardDetails, LinkItem, UserProfile, ClientProfile, ProfileModulesConfig, VideoEmbedModule, ProfileLanguageConfig } from '../types';
-import { getPublicProfileUrl, getClientPortalUrl, formatExternalUrl } from '../utils/urlHelper';
+import { ThemePreferences, VCardDetails, LinkItem, UserProfile, ClientProfile, ProfileModulesConfig, VideoEmbedModule, ProfileLanguageConfig, SetupInvite } from '../types';
+import { getPublicProfileUrl, getClientPortalUrl, getClientSetupUrl, formatExternalUrl } from '../utils/urlHelper';
 import { copyToClipboard } from '../utils/clipboard';
+import { fetchSetupInvitesForAdmin, createOrRegenerateSetupInvite, setSetupInviteActive } from '../utils/setupInvites';
 
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -169,6 +173,89 @@ export function DashboardPage() {
   const [clientToDelete, setClientToDelete] = useState<ClientProfile | null>(null);
   const [clientToUnlinkEmail, setClientToUnlinkEmail] = useState<ClientProfile | null>(null);
   const [isDeletingClient, setIsDeletingClient] = useState(false);
+
+  // Per-client guided self-setup links ("Link de Llenado")
+  const [setupInvitesByProfile, setSetupInvitesByProfile] = useState<Record<string, SetupInvite>>({});
+  const [setupLinkModalClient, setSetupLinkModalClient] = useState<ClientProfile | null>(null);
+  const [setupLinkBusy, setSetupLinkBusy] = useState(false);
+  const [setupLinkError, setSetupLinkError] = useState<string | null>(null);
+  const [copiedSetupLink, setCopiedSetupLink] = useState(false);
+  const [copiedSetupWhatsapp, setCopiedSetupWhatsapp] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    let cancelled = false;
+    fetchSetupInvitesForAdmin(currentUser.uid, isAdmin).then((map) => {
+      if (!cancelled) setSetupInvitesByProfile(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.uid, isAdmin]);
+
+  const handleOpenSetupLinkModal = async (client: ClientProfile) => {
+    setSetupLinkModalClient(client);
+    setSetupLinkError(null);
+    setCopiedSetupLink(false);
+    setCopiedSetupWhatsapp(false);
+
+    if (!setupInvitesByProfile[client.id] && currentUser?.uid) {
+      setSetupLinkBusy(true);
+      try {
+        const created = await createOrRegenerateSetupInvite(client, currentUser.uid);
+        setSetupInvitesByProfile((prev) => ({ ...prev, [client.id]: created }));
+      } catch (err) {
+        console.error('Error generating setup link:', err);
+        setSetupLinkError('No se pudo generar el enlace de llenado. Intenta de nuevo.');
+      } finally {
+        setSetupLinkBusy(false);
+      }
+    }
+  };
+
+  const handleRegenerateSetupLink = async () => {
+    if (!setupLinkModalClient || !currentUser?.uid) return;
+    setSetupLinkBusy(true);
+    setSetupLinkError(null);
+    try {
+      const created = await createOrRegenerateSetupInvite(setupLinkModalClient, currentUser.uid);
+      setSetupInvitesByProfile((prev) => ({ ...prev, [setupLinkModalClient.id]: created }));
+      setSaveSuccessMsg('Nuevo enlace de llenado generado. El anterior quedó desactivado.');
+      setTimeout(() => setSaveSuccessMsg(null), 3500);
+    } catch (err) {
+      console.error('Error regenerating setup link:', err);
+      setSetupLinkError('No se pudo regenerar el enlace. Intenta nuevamente.');
+    } finally {
+      setSetupLinkBusy(false);
+    }
+  };
+
+  const handleToggleSetupLinkLock = async () => {
+    if (!setupLinkModalClient) return;
+    const currentInvite = setupInvitesByProfile[setupLinkModalClient.id];
+    if (!currentInvite) return;
+    setSetupLinkBusy(true);
+    setSetupLinkError(null);
+    const nextActive = !currentInvite.active;
+    try {
+      await setSetupInviteActive(currentInvite.token, nextActive);
+      setSetupInvitesByProfile((prev) => ({
+        ...prev,
+        [setupLinkModalClient.id]: {
+          ...currentInvite,
+          active: nextActive,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+      setSaveSuccessMsg(nextActive ? 'Enlace de llenado reactivado.' : 'Enlace de llenado bloqueado.');
+      setTimeout(() => setSaveSuccessMsg(null), 3500);
+    } catch (err) {
+      console.error('Error toggling setup link lock:', err);
+      setSetupLinkError('No se pudo actualizar el estado del enlace.');
+    } finally {
+      setSetupLinkBusy(false);
+    }
+  };
 
   // Editable Theme state
   const [localTheme, setLocalTheme] = useState<ThemePreferences>(
@@ -2273,7 +2360,16 @@ export function DashboardPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 self-start sm:self-auto flex-shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto flex-shrink-0">
+                    <Link
+                      to="/configurar/demo"
+                      className="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-sky-300 hover:text-sky-200 font-bold text-xs transition-all flex items-center justify-center gap-2 border border-sky-500/30"
+                      title="Ver demostración de cómo llena sus datos tu cliente en 3 pasos"
+                    >
+                      <Wand2 className="w-4 h-4" />
+                      <span>Ver Ejemplo de Llenado</span>
+                    </Link>
+
                     <button
                       type="button"
                       onClick={() => setActiveTab('backup')}
@@ -2644,6 +2740,22 @@ export function DashboardPage() {
                                   <span className="hidden sm:inline">Invitar</span>
                                 </button>
                               )}
+
+                              {/* Link de llenado guiado (sin contraseña para el cliente) */}
+                              <button
+                                id={`client-setup-link-${client.id}`}
+                                type="button"
+                                onClick={() => handleOpenSetupLinkModal(client)}
+                                className={`p-2 rounded-xl transition-colors flex items-center gap-1.5 text-xs font-semibold ${
+                                  setupInvitesByProfile[client.id]?.active
+                                    ? 'text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25'
+                                    : 'text-slate-300 hover:text-sky-300 hover:bg-slate-800'
+                                }`}
+                                title="Generar y compartir enlace para que tu cliente llene su foto, enlaces y colores en 3 pasos"
+                              >
+                                <Wand2 className="w-4 h-4 text-sky-400" />
+                                <span>Link de llenado</span>
+                              </button>
 
                               {/* Copiar enlace del portal del cliente */}
                               <button
@@ -3559,6 +3671,169 @@ export function DashboardPage() {
           </div>
         </div>
       )}
+
+      {/* Modal: Link de Llenado Guiado por Cliente */}
+      {setupLinkModalClient && (() => {
+        const invite = setupInvitesByProfile[setupLinkModalClient.id];
+        const clientDomain = setupLinkModalClient.customDomain || profile?.customDomain;
+        const shareableSetupUrl = invite ? getClientSetupUrl(invite.token, clientDomain) : '';
+        const clientFirstName = setupLinkModalClient.clientName || setupLinkModalClient.displayName || setupLinkModalClient.username;
+
+        const handleCopySetupUrl = async () => {
+          if (!shareableSetupUrl) return;
+          const ok = await copyToClipboard(shareableSetupUrl);
+          if (ok) {
+            setCopiedSetupLink(true);
+            setTimeout(() => setCopiedSetupLink(false), 2500);
+          }
+        };
+
+        const handleCopySetupWhatsApp = async () => {
+          if (!shareableSetupUrl) return;
+          const message = `¡Hola ${clientFirstName}! Ya preparé tu tarjeta digital NFC. Solo entra a este enlace privado (no necesitas crear cuenta ni contraseña) para subir tu foto, poner tus redes y elegir tus colores en 3 pasos:\n\n${shareableSetupUrl}`;
+          const ok = await copyToClipboard(message);
+          if (ok) {
+            setCopiedSetupWhatsapp(true);
+            setTimeout(() => setCopiedSetupWhatsapp(false), 2500);
+          }
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
+            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-lg w-full shadow-2xl text-slate-100 space-y-5">
+              {/* Header */}
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                    <Wand2 className="w-5 h-5 text-sky-400" />
+                    <span>Link de Llenado Privado</span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Para <strong className="text-slate-200">{clientFirstName}</strong> (@{setupLinkModalClient.username}). Tu cliente entra directo sin crear cuenta ni contraseña y llena su foto, redes y diseño en 3 pasos.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSetupLinkModalClient(null)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                  aria-label="Cerrar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {setupLinkError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{setupLinkError}</span>
+                </div>
+              )}
+
+              {setupLinkBusy && !invite ? (
+                <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
+                  <RefreshCw className="w-5 h-5 animate-spin text-sky-400" />
+                  <span>Generando enlace privado...</span>
+                </div>
+              ) : invite ? (
+                <div className="space-y-4">
+                  {/* Status line */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs border-y border-slate-800 py-2.5">
+                    <div className="flex items-center gap-2">
+                      {invite.active ? (
+                        <Unlock className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5 text-amber-400" />
+                      )}
+                      <span className={invite.active ? 'font-semibold text-emerald-400' : 'font-semibold text-amber-400'}>
+                        {invite.active ? 'Enlace activo (editable por el cliente)' : 'Enlace bloqueado (solo lectura)'}
+                      </span>
+                    </div>
+                    {invite.completedAt && (
+                      <span className="text-[11px] text-slate-400">
+                        Llenado el {new Date(invite.completedAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* URL Box */}
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Enlace único de este perfil
+                    </label>
+                    <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-2xl p-2 pl-3.5">
+                      <span className="font-mono text-xs text-sky-300 truncate flex-1 select-all">
+                        {shareableSetupUrl}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopySetupUrl}
+                        className="px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 flex-shrink-0 transition-colors"
+                      >
+                        {copiedSetupLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedSetupLink ? 'Copiado' : 'Copiar'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Primary Share Actions */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleCopySetupWhatsApp}
+                      className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                    >
+                      {copiedSetupWhatsapp ? <Check className="w-4 h-4" /> : <MessageCircle className="w-4 h-4" />}
+                      <span>{copiedSetupWhatsapp ? 'Mensaje copiado' : 'Copiar mensaje WhatsApp'}</span>
+                    </button>
+
+                    <Link
+                      to={`/configurar/${invite.token}`}
+                      onClick={() => setSetupLinkModalClient(null)}
+                      className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <Eye className="w-4 h-4 text-sky-400" />
+                      <span>Ver como lo ve el cliente</span>
+                    </Link>
+                  </div>
+
+                  {/* Security Controls: Lock / Regenerate */}
+                  <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={setupLinkBusy}
+                      onClick={handleToggleSetupLinkLock}
+                      className="px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    >
+                      {invite.active ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Bloquear edición</span>
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Reactivar enlace</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={setupLinkBusy}
+                      onClick={handleRegenerateSetupLink}
+                      className="px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                      title="Crea un código nuevo e invalida el enlace anterior"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${setupLinkBusy ? 'animate-spin' : ''}`} />
+                      <span>Generar enlace nuevo</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Mobile Ergonomic Bottom Tab Bar (Thumb-Zone navigation for phones < 768px) */}
       <nav

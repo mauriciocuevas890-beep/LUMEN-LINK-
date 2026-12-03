@@ -236,6 +236,49 @@
         }
       },
       "required": ["uid", "title", "url", "order"]
+    },
+    "SetupInvite": {
+      "title": "SetupInvite",
+      "description": "Private token-gated invite allowing a client to fill in their basic info, photo, links, and theme without creating an account",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "Unguessable random token (matches document ID)",
+          "maxLength": 64
+        },
+        "profileId": {
+          "type": "string",
+          "description": "Target ClientProfile document ID"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Admin/owner UID who generated the setup link"
+        },
+        "username": {
+          "type": "string",
+          "description": "Profile public handle",
+          "maxLength": 60
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Client display reference name",
+          "maxLength": 150
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the setup link is currently unlocked and accepting updates"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO creation timestamp"
+        },
+        "completedAt": {
+          "type": "string",
+          "description": "ISO timestamp when client saved their profile"
+        }
+      },
+      "required": ["token", "profileId", "ownerUid", "active"]
     }
   },
   "firestore": {
@@ -254,6 +297,10 @@
     "/links/{link_id}": {
       "schema": { "$ref": "#/entities/Link" },
       "description": "Public and managed links"
+    },
+    "/setup_invites/{token}": {
+      "schema": { "$ref": "#/entities/SetupInvite" },
+      "description": "Private client self-setup invite tokens"
     },
     "/test/connection": {
       "description": "Connectivity test document for verifying Firestore connectivity on boot"

@@ -21,10 +21,10 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128;
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Master Administrator emails with verified status
+    // Master Administrator emails
     function isAdmin() {
       return isSignedIn() && (
         request.auth.token.email in [
@@ -33,6 +33,16 @@ service cloud.firestore {
           'mauri_cuevas@outlook.com'
         ]
       );
+    }
+
+    // Check if an unauthenticated client write carries an active setup invite token for the target profile
+    function hasValidSetupToken(token, targetProfileId) {
+      return token is string &&
+             token.size() >= 16 &&
+             token.size() <= 64 &&
+             exists(/databases/$(database)/documents/setup_invites/$(token)) &&
+             get(/databases/$(database)/documents/setup_invites/$(token)).data.active == true &&
+             get(/databases/$(database)/documents/setup_invites/$(token)).data.profileId == targetProfileId;
     }
 
     // --- Entity Validation Helpers ---
@@ -66,6 +76,15 @@ service cloud.firestore {
       return data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
              data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
              data.url is string && data.url.size() > 0 && data.url.size() <= 2500;
+    }
+
+    function isValidSetupInvite(data, tokenId) {
+      return data.token is string && data.token == tokenId && data.token.size() >= 16 && data.token.size() <= 64 &&
+             data.profileId is string && data.profileId.size() > 0 && data.profileId.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() > 0 && data.ownerUid.size() <= 128 &&
+             data.active is bool &&
+             (!('username' in data) || (data.username is string && data.username.size() <= 60)) &&
+             (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 150));
     }
 
     // --- Users Collection ---
@@ -102,8 +121,10 @@ service cloud.firestore {
                     (incoming().ownerUid == request.auth.uid || isAdmin()) &&
                     isValidProfile(incoming());
 
-      // Updates: Owner, assigned client account, or Admin can update full profile.
-      // Unauthenticated visitors can ONLY append a contact lead to capturedLeads.
+      // Updates:
+      // 1. Owner, assigned client account, or Admin can update full profile.
+      // 2. Client holding an active private setup invite token can update ONLY presentation fields.
+      // 3. Unauthenticated visitors can ONLY append a contact lead to capturedLeads.
       allow update: if (
         isSignedIn() && (
           resource.data.ownerUid == request.auth.uid ||
@@ -112,11 +133,60 @@ service cloud.firestore {
           isAdmin()
         ) && isValidProfile(incoming())
       ) || (
+        isValidProfile(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().username == existing().username &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'bio',
+          'avatarUrl',
+          'theme_preferences',
+          'vcard_details',
+          'updatedAt',
+          'setupCompletedAt',
+          'setupTokenRef'
+        ]) &&
+        hasValidSetupToken(incoming().setupTokenRef, profileId)
+      ) || (
         incoming().diff(existing()).affectedKeys().hasOnly(['capturedLeads'])
       );
 
       // Deletion by owner or Admin
       allow delete: if isSignedIn() &&
+                    (resource.data.ownerUid == request.auth.uid || isAdmin());
+    }
+
+    // --- Private Client Self-Setup Invites Collection ---
+    match /setup_invites/{token} {
+      // Anyone with the exact unguessable token can read that specific invite
+      allow get: if isValidId(token);
+
+      // Listing invites is strictly restricted to the owning admin
+      allow list: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      // Creation by admin or owner
+      allow create: if isSignedIn() &&
+                    isValidId(token) &&
+                    (incoming().ownerUid == request.auth.uid || isAdmin()) &&
+                    isValidSetupInvite(incoming(), token);
+
+      // Updates:
+      // 1. Admin/owner can toggle active status or metadata.
+      // 2. Client using an active invite can ONLY mark completedAt / updatedAt.
+      allow update: if (
+        isSignedIn() &&
+        isValidId(token) &&
+        (resource.data.ownerUid == request.auth.uid || isAdmin()) &&
+        isValidSetupInvite(incoming(), token)
+      ) || (
+        isValidId(token) &&
+        resource.data.active == true &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['completedAt', 'updatedAt'])
+      );
+
+      // Deletion by admin or owner
+      allow delete: if isSignedIn() &&
+                    isValidId(token) &&
                     (resource.data.ownerUid == request.auth.uid || isAdmin());
     }
 
@@ -146,17 +216,35 @@ service cloud.firestore {
       // Public links reading for cards and profiles
       allow get, list: if true;
 
-      // Creation by the link owner or Admin
-      allow create: if isSignedIn() &&
-                    (incoming().uid == request.auth.uid || isAdmin()) &&
-                    isValidLink(incoming());
+      // Creation by the link owner, Admin, or a client with a valid active setup invite for that profileId
+      allow create: if (
+        isSignedIn() &&
+        (incoming().uid == request.auth.uid || isAdmin()) &&
+        isValidLink(incoming())
+      ) || (
+        isValidLink(incoming()) &&
+        incoming().profileId is string &&
+        incoming().profileId.size() > 0 &&
+        incoming().setupTokenRef is string &&
+        hasValidSetupToken(incoming().setupTokenRef, incoming().profileId) &&
+        incoming().uid == get(/databases/$(database)/documents/setup_invites/$(incoming().setupTokenRef)).data.ownerUid
+      );
 
-      // Updates by link owner or Admin
-      allow update: if isSignedIn() &&
-                    (resource.data.uid == request.auth.uid || isAdmin()) &&
-                    isValidLink(incoming());
+      // Updates by link owner, Admin, or a client with a valid active setup invite for that profileId
+      allow update: if (
+        isSignedIn() &&
+        (resource.data.uid == request.auth.uid || isAdmin()) &&
+        isValidLink(incoming())
+      ) || (
+        isValidLink(incoming()) &&
+        resource.data.profileId is string &&
+        incoming().profileId == resource.data.profileId &&
+        incoming().uid == resource.data.uid &&
+        incoming().setupTokenRef is string &&
+        hasValidSetupToken(incoming().setupTokenRef, resource.data.profileId)
+      );
 
-      // Deletion by link owner or Admin
+      // Deletion strictly by link owner or Admin (clients deactivate via isActive: false)
       allow delete: if isSignedIn() &&
                     (resource.data.uid == request.auth.uid || isAdmin());
     }

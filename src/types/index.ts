@@ -208,8 +208,22 @@ export interface ClientProfile {
   modules?: ProfileModulesConfig;
   language?: ProfileLanguageConfig;
   capturedLeads?: LeadContactItem[];
+  setupCompletedAt?: string;
+  setupTokenRef?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface SetupInvite {
+  token: string;
+  profileId: string;
+  ownerUid: string;
+  username: string;
+  clientName?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  completedAt?: string;
 }
 
 export interface LinkItem {
@@ -223,6 +237,7 @@ export interface LinkItem {
   isActive: boolean;
   icon?: string;
   clickCount?: number;
+  setupTokenRef?: string;
   createdAt?: string;
   updatedAt?: string;
 }

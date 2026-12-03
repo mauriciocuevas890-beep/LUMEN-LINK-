@@ -48,6 +48,7 @@ const AuthPage = safeLazy(() => import('./pages/AuthPage'), 'AuthPage');
 const OnboardingPage = safeLazy(() => import('./pages/OnboardingPage'), 'OnboardingPage');
 const DashboardPage = safeLazy(() => import('./pages/DashboardPage'), 'DashboardPage');
 const ClientPortalPage = safeLazy(() => import('./pages/ClientPortalPage'), 'ClientPortalPage');
+const ClientSetupPage = safeLazy(() => import('./pages/ClientSetupPage'), 'ClientSetupPage');
 
 export default function App() {
   return (
@@ -82,6 +83,10 @@ export default function App() {
             <Route path="/perfil" element={<ClientPortalPage />} />
             <Route path="/c/:clientId" element={<ClientPortalPage />} />
             <Route path="/c" element={<ClientPortalPage />} />
+
+            {/* Guided Client Self-Setup Link (Token-Gated, No Account Required) */}
+            <Route path="/configurar/:token" element={<ClientSetupPage />} />
+            <Route path="/setup/:token" element={<ClientSetupPage />} />
 
             {/* Public Profile Routes (instant rendering without heavy dashboard bundle) */}
             <Route path="/u/:username" element={<PublicProfilePage />} />

@@ -68,6 +68,25 @@ export function getClientPortalUrl(clientId: string, customDomain?: string): str
 }
 
 /**
+ * Generates the private guided self-setup link for a client profile.
+ */
+export function getClientSetupUrl(token: string, customDomain?: string): string {
+  const domainToUse = (customDomain && customDomain.trim()) ? customDomain : DEFAULT_BRANDED_DOMAIN;
+  if (domainToUse && domainToUse.trim()) {
+    const cleanDomain = domainToUse
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/.*$/, '')
+      .replace(/\s+/g, '');
+    if (cleanDomain) {
+      return `https://${cleanDomain}/configurar/${token}`;
+    }
+  }
+  return `${getPublicBaseUrl()}/configurar/${token}`;
+}
+
+/**
  * Formats any raw input string into a safe, absolute standard URL (http, https, tel, mailto, wa.me).
  * Guaranteed to never return a relative path to prevent 403 errors when clicked in a browser.
  */
