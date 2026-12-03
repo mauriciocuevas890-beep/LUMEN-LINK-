@@ -38,28 +38,44 @@ import {
   ArrowDown,
   AlertCircle,
   CheckCircle2,
+  Languages,
+  Layers,
+  CreditCard,
+  Sliders,
+  Sparkles,
+  Wand2,
 } from 'lucide-react';
 import { db } from '../firebase/config';
 import {
   ClientProfile,
   LinkItem,
+  ProfileLanguageConfig,
   SetupInvite,
+  SupportedLanguage,
   ThemePreferences,
   UserProfile,
   VCardDetails,
 } from '../types';
 import { THEME_PRESETS, DEFAULT_THEME } from '../utils/themePresets';
 import { ProfileView } from '../components/ProfileView';
+import { ImageDropzone } from '../components/ImageDropzone';
+import { BackgroundPresetsGallery } from '../components/BackgroundPresetsGallery';
 import {
   AVATAR_OPTIONS,
-  BACKGROUND_OPTIONS,
+  CURATED_CARD_TEMPLATES,
   processImageFile,
   validateImageFile,
 } from '../utils/imageUpload';
+import {
+  SUPPORTED_LANGUAGES,
+  autoTranslateBio,
+  translateSectionName,
+} from '../utils/i18n';
 import { cleanFirestoreData } from '../utils/cleanFirestoreData';
 import { formatExternalUrl, getPublicProfileUrl } from '../utils/urlHelper';
 
-type WizardStep = 1 | 2 | 3;
+type WizardStep = 1 | 2 | 3 | 4;
+type DesignSubTab = 'photos' | 'presets' | 'palette';
 
 interface DraftLink {
   id: string;
@@ -258,11 +274,18 @@ export function ClientSetupPage() {
   const [linkGroupInput, setLinkGroupInput] = useState('Principal');
   const [linkFormError, setLinkFormError] = useState<string | null>(null);
 
-  // Step 3: Design
+  // Step 3: Design (full palette + portada + fondo completo)
   const [theme, setTheme] = useState<ThemePreferences>(DEFAULT_THEME);
-  const [uploadingBg, setUploadingBg] = useState(false);
-  const [showCustomBgOption, setShowCustomBgOption] = useState(false);
-  const bgInputRef = useRef<HTMLInputElement | null>(null);
+  const [designSubTab, setDesignSubTab] = useState<DesignSubTab>('photos');
+
+  // Step 4: Language & Translations
+  const [languageConfig, setLanguageConfig] = useState<ProfileLanguageConfig>({
+    defaultLanguage: 'es',
+    mode: 'fixed',
+    availableLanguages: ['es', 'en'],
+    bioTranslations: {},
+    sectionTranslations: {},
+  });
 
   // Submission state
   const [saving, setSaving] = useState(false);
@@ -290,6 +313,13 @@ export function ClientSetupPage() {
         setEmail(DEMO_PROFILE.vcard_details.email || '');
         setAvatarUrl(DEMO_PROFILE.avatarUrl || '');
         setTheme(DEMO_PROFILE.theme_preferences || DEFAULT_THEME);
+        setLanguageConfig({
+          defaultLanguage: DEMO_PROFILE.language?.defaultLanguage || 'es',
+          mode: DEMO_PROFILE.language?.mode || 'fixed',
+          availableLanguages: DEMO_PROFILE.language?.availableLanguages || ['es', 'en'],
+          bioTranslations: DEMO_PROFILE.language?.bioTranslations || {},
+          sectionTranslations: DEMO_PROFILE.language?.sectionTranslations || {},
+        });
         setDraftLinks(DEMO_LINKS);
         setLoading(false);
         return;
@@ -342,6 +372,17 @@ export function ClientSetupPage() {
         setEmail(fullProfile.vcard_details?.email || '');
         setAvatarUrl(fullProfile.avatarUrl || '');
         setTheme(fullProfile.theme_preferences || DEFAULT_THEME);
+        const existingLang = fullProfile.language || fullProfile.modules?.language;
+        setLanguageConfig({
+          defaultLanguage: existingLang?.defaultLanguage || 'es',
+          mode: existingLang?.mode || 'fixed',
+          availableLanguages:
+            existingLang?.availableLanguages && existingLang.availableLanguages.length > 0
+              ? existingLang.availableLanguages
+              : ['es', 'en'],
+          bioTranslations: existingLang?.bioTranslations || {},
+          sectionTranslations: existingLang?.sectionTranslations || {},
+        });
 
         // Fetch active links for this profile
         const linksSnap = await getDocs(
@@ -410,9 +451,9 @@ export function ClientSetupPage() {
       theme_preferences: theme,
       vcard_details: vcard,
       modules: profileDoc?.modules,
-      language: profileDoc?.language,
+      language: languageConfig,
     };
-  }, [profileDoc, displayName, jobTitle, company, bio, phone, email, avatarUrl, theme]);
+  }, [profileDoc, displayName, jobTitle, company, bio, phone, email, avatarUrl, theme, languageConfig]);
 
   const previewLinks: LinkItem[] = useMemo(() => {
     return draftLinks
@@ -453,30 +494,63 @@ export function ClientSetupPage() {
     }
   };
 
-  // Optional custom background upload
-  const handleBgSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const validation = validateImageFile(file);
-    if (!validation.valid) return;
-
-    try {
-      setUploadingBg(true);
-      const dataUrl = await processImageFile(file, BACKGROUND_OPTIONS);
-      setTheme((prev) => ({
+  // Language helpers
+  const handleSelectDefaultLanguage = (code: SupportedLanguage) => {
+    setLanguageConfig((prev) => {
+      const existingAvail = prev.availableLanguages || ['es', 'en'];
+      const nextAvail = existingAvail.includes(code) ? existingAvail : [code, ...existingAvail];
+      return {
         ...prev,
-        bgType: 'image',
-        bgImageUrl: dataUrl,
-        bgImageOverlay: prev.bgImageOverlay || 'dark',
-        bgImageOpacity: prev.bgImageOpacity ?? 0.85,
-      }));
-    } catch (err) {
-      console.error('Error processing background:', err);
-    } finally {
-      setUploadingBg(false);
-      if (bgInputRef.current) bgInputRef.current.value = '';
-    }
+        defaultLanguage: code,
+        availableLanguages: nextAvail,
+      };
+    });
   };
+
+  const handleToggleAvailableLanguage = (code: SupportedLanguage) => {
+    setLanguageConfig((prev) => {
+      if (code === prev.defaultLanguage) return prev;
+      const existingAvail = prev.availableLanguages || [prev.defaultLanguage];
+      if (existingAvail.includes(code)) {
+        if (existingAvail.length <= 1) return prev;
+        return { ...prev, availableLanguages: existingAvail.filter((l) => l !== code) };
+      }
+      return { ...prev, availableLanguages: [...existingAvail, code] };
+    });
+  };
+
+  const handleBioTranslationChange = (lang: SupportedLanguage, value: string) => {
+    setLanguageConfig((prev) => ({
+      ...prev,
+      bioTranslations: {
+        ...(prev.bioTranslations || {}),
+        [lang]: value,
+      },
+    }));
+  };
+
+  const handleSectionTranslationChange = (sectionName: string, lang: SupportedLanguage, value: string) => {
+    setLanguageConfig((prev) => ({
+      ...prev,
+      sectionTranslations: {
+        ...(prev.sectionTranslations || {}),
+        [sectionName]: {
+          ...(prev.sectionTranslations?.[sectionName] || {}),
+          [lang]: value,
+        },
+      },
+    }));
+  };
+
+  const distinctSectionNames = useMemo(() => {
+    return Array.from(
+      new Set(
+        draftLinks
+          .map((l) => l.group_name?.trim())
+          .filter((g): g is string => Boolean(g))
+      )
+    );
+  }, [draftLinks]);
 
   // Quick channel picker -> opens clean inline editor
   const handleSelectQuickChannel = (channel: QuickChannel) => {
@@ -608,6 +682,18 @@ export function ClientSetupPage() {
       };
 
       // 1. Update profile presentation fields only (strictly allowed by firestore.rules)
+      const normalizedLanguage: ProfileLanguageConfig = {
+        defaultLanguage: languageConfig.defaultLanguage || 'es',
+        mode: languageConfig.mode || 'fixed',
+        availableLanguages: (languageConfig.availableLanguages || ['es']).includes(
+          languageConfig.defaultLanguage || 'es'
+        )
+          ? languageConfig.availableLanguages || ['es']
+          : [languageConfig.defaultLanguage || 'es', ...(languageConfig.availableLanguages || [])],
+        bioTranslations: languageConfig.bioTranslations || {},
+        sectionTranslations: languageConfig.sectionTranslations || {},
+      };
+
       const profileRef = doc(db, 'profiles', profileDoc.id);
       batch.update(
         profileRef,
@@ -617,6 +703,7 @@ export function ClientSetupPage() {
           avatarUrl: avatarUrl || '',
           theme_preferences: theme,
           vcard_details: updatedVcard,
+          language: normalizedLanguage,
           setupCompletedAt: now,
           setupTokenRef: token,
           updatedAt: now,
@@ -841,7 +928,7 @@ export function ClientSetupPage() {
           </div>
 
           <div className="text-xs font-medium text-slate-400 whitespace-nowrap tabular-nums">
-            Paso {step} de 3
+            Paso {step} de 4
           </div>
 
           <button
@@ -864,7 +951,7 @@ export function ClientSetupPage() {
         <div className="bg-sky-500/10 border-b border-sky-500/20 px-4 py-2.5">
           <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-sky-200">
             <span>
-              Vista de prueba interactiva — Así es como tu cliente llena su tarjeta en 3 pasos sin crear cuenta.
+              Vista de prueba interactiva — Así es como tu cliente personaliza su tarjeta en 4 pasos sin crear cuenta.
             </span>
             <Link
               to="/dashboard"
@@ -880,7 +967,7 @@ export function ClientSetupPage() {
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-6 lg:pt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left 7 Columns: Guided Step Form */}
         <div className="lg:col-span-7 space-y-6">
-          {/* Welcome Heading + Segmented 3-Step Navigation */}
+          {/* Welcome Heading + Segmented 4-Step Navigation */}
           <div className="space-y-4">
             <div className="space-y-1">
               <p className="text-xs text-slate-400">
@@ -889,52 +976,66 @@ export function ClientSetupPage() {
               <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
                 {step === 1 && 'Tu foto y datos básicos'}
                 {step === 2 && 'Tus enlaces y redes sociales'}
-                {step === 3 && 'Elige el diseño de tu tarjeta'}
+                {step === 3 && 'Diseño, portada y colores'}
+                {step === 4 && 'Idioma de tu tarjeta'}
               </h1>
               <p className="text-sm text-slate-400">
                 {step === 1 && 'Sube tu foto o logotipo y escribe la información con la que quieres que te identifiquen.'}
                 {step === 2 && 'Toca los botones de tus redes o contacto para agregarlos rápidamente.'}
-                {step === 3 && 'Selecciona los colores que mejor combinen con tu marca y guarda tu tarjeta.'}
+                {step === 3 && 'Sube foto de portada o fondo completo, elige plantillas y personaliza toda la paleta de colores y tipografía.'}
+                {step === 4 && 'Elige en qué idioma aparecerá tu tarjeta o activa el selector de idioma para tus clientes.'}
               </p>
             </div>
 
-            {/* Interactive 3-Step Segmented Tabs */}
-            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-2xl">
+            {/* Interactive 4-Step Segmented Tabs */}
+            <div className="grid grid-cols-4 gap-1 p-1 bg-slate-900 border border-slate-800 rounded-2xl">
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[44px] px-1.5 sm:px-3 py-2 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                   step === 1
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <User className="w-4 h-4 shrink-0" />
+                <User className="w-3.5 h-3.5 shrink-0" />
                 <span>1. Datos</span>
               </button>
               <button
                 type="button"
                 onClick={() => setStep(2)}
-                className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[44px] px-1.5 sm:px-3 py-2 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                   step === 2
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <Link2 className="w-4 h-4 shrink-0" />
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
                 <span>2. Enlaces</span>
               </button>
               <button
                 type="button"
                 onClick={() => setStep(3)}
-                className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[44px] px-1.5 sm:px-3 py-2 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                   step === 3
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <Palette className="w-4 h-4 shrink-0" />
+                <Palette className="w-3.5 h-3.5 shrink-0" />
                 <span>3. Diseño</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStep(4)}
+                className={`min-h-[44px] px-1.5 sm:px-3 py-2 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  step === 4
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Languages className="w-3.5 h-3.5 shrink-0" />
+                <span>4. Idioma</span>
               </button>
             </div>
           </div>
@@ -1311,157 +1412,658 @@ export function ClientSetupPage() {
             </div>
           )}
 
-          {/* ==================== STEP 3: DESIGN & COLORS ==================== */}
+          {/* ==================== STEP 3: FULL DESIGN STUDIO ==================== */}
           {step === 3 && (
+            <div className="space-y-5">
+              {/* Sub-tabs inside Step 3 so all tools stay neat and easy to browse */}
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-2xl">
+                <button
+                  type="button"
+                  onClick={() => setDesignSubTab('photos')}
+                  className={`min-h-[44px] px-2 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    designSubTab === 'photos'
+                      ? 'bg-slate-800 text-white border border-slate-700'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="truncate">Portada y Fondo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDesignSubTab('presets')}
+                  className={`min-h-[44px] px-2 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    designSubTab === 'presets'
+                      ? 'bg-slate-800 text-white border border-slate-700'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="truncate">Temas y Fondos</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDesignSubTab('palette')}
+                  className={`min-h-[44px] px-2 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    designSubTab === 'palette'
+                      ? 'bg-slate-800 text-white border border-slate-700'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Sliders className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="truncate">Paleta y Estilo</span>
+                </button>
+              </div>
+
+              {/* SUB-TAB A: FOTO DE PORTADA + FOTO DE FONDO COMPLETO */}
+              {designSubTab === 'photos' && (
+                <div className="space-y-5">
+                  {/* 1. Foto de Portada / Banner de la Tarjeta */}
+                  <ImageDropzone
+                    type="card_template"
+                    currentValue={theme.cardTemplateUrl}
+                    onChange={(url) =>
+                      setTheme((prev) => ({
+                        ...prev,
+                        cardTemplateUrl: url,
+                        cardTemplateOpacity: prev.cardTemplateOpacity ?? 0.95,
+                      }))
+                    }
+                    onRemove={() =>
+                      setTheme((prev) => ({
+                        ...prev,
+                        cardTemplateUrl: undefined,
+                      }))
+                    }
+                    label="Foto de Portada / Banner de la Tarjeta"
+                    description="Sube una imagen de portada, diseño de marca o banner desde tu galería."
+                    opacity={theme.cardTemplateOpacity ?? 0.95}
+                    onOpacityChange={(op) =>
+                      setTheme((prev) => ({ ...prev, cardTemplateOpacity: op }))
+                    }
+                  />
+
+                  {/* Galería rápida de acabados de portada/tarjeta */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <CreditCard className="w-4 h-4 text-emerald-400" />
+                      <span>Estilos rápidos de tarjeta</span>
+                    </h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {CURATED_CARD_TEMPLATES.map((tmpl) => (
+                        <button
+                          key={tmpl.id}
+                          type="button"
+                          onClick={() =>
+                            setTheme((prev) => ({
+                              ...prev,
+                              cardTemplateUrl: undefined,
+                              cardBgColor: tmpl.accent === '#eab308' ? '#2a2015' : '#1e293b',
+                              cardTextColor: tmpl.textColor,
+                              accentColor: tmpl.accent,
+                              presetId: 'custom',
+                            }))
+                          }
+                          className="min-h-[54px] p-3 rounded-xl border border-slate-800 hover:border-emerald-500/60 text-left transition-all cursor-pointer"
+                          style={{ background: tmpl.gradient }}
+                        >
+                          <span className="block text-xs font-bold text-white drop-shadow-md">
+                            {tmpl.name}
+                          </span>
+                          <span className="block text-[10px] text-white/75">
+                            {tmpl.category}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 2. Foto de Fondo Completo */}
+                  <ImageDropzone
+                    type="background"
+                    currentValue={theme.bgImageUrl}
+                    onChange={(url) =>
+                      setTheme((prev) => ({
+                        ...prev,
+                        bgImageUrl: url,
+                        bgType: 'image',
+                        bgImageOpacity: prev.bgImageOpacity ?? 0.85,
+                        bgImageOverlay: prev.bgImageOverlay || 'dark',
+                      }))
+                    }
+                    onRemove={() =>
+                      setTheme((prev) => ({
+                        ...prev,
+                        bgImageUrl: undefined,
+                        bgType: prev.bgGradient ? 'gradient' : 'solid',
+                      }))
+                    }
+                    label="Foto de Fondo Completo (Toda la pantalla)"
+                    description="Sube una foto de tu local, oficina, textura o paisaje para cubrir el fondo completo."
+                    opacity={theme.bgImageOpacity ?? 0.85}
+                    onOpacityChange={(op) =>
+                      setTheme((prev) => ({ ...prev, bgImageOpacity: op }))
+                    }
+                    blur={theme.bgImageBlur ?? 0}
+                    onBlurChange={(b) =>
+                      setTheme((prev) => ({ ...prev, bgImageBlur: b }))
+                    }
+                    overlay={theme.bgImageOverlay ?? 'dark'}
+                    onOverlayChange={(ov) =>
+                      setTheme((prev) => ({ ...prev, bgImageOverlay: ov }))
+                    }
+                  />
+                </div>
+              )}
+
+              {/* SUB-TAB B: PLANTILLAS DE TEMAS + GALERÍA COMPLETA DE FONDOS */}
+              {designSubTab === 'presets' && (
+                <div className="space-y-5">
+                  <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
+                    <div>
+                      <h2 className="text-base font-bold text-white">Plantillas de temas listos</h2>
+                      <p className="text-xs text-slate-400">
+                        Elige una combinación profesional completa con un toque.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      {THEME_PRESETS.map((preset) => {
+                        const isSelected = theme.presetId === preset.id && theme.bgType !== 'image';
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              setTheme((prev) => ({
+                                ...preset.theme,
+                                presetId: preset.id,
+                                bgImageUrl: undefined,
+                                bgType: preset.theme.bgType || 'solid',
+                                cardTemplateUrl: prev.cardTemplateUrl,
+                                cardTemplateOpacity: prev.cardTemplateOpacity,
+                              }))
+                            }
+                            className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                              isSelected
+                                ? 'border-sky-400 ring-2 ring-sky-500/30 bg-slate-950'
+                                : 'border-slate-800 hover:border-slate-700 bg-slate-950/60'
+                            }`}
+                          >
+                            <div
+                              className="h-14 rounded-xl mb-2.5 p-2 flex flex-col justify-end border border-black/10"
+                              style={{
+                                background: preset.theme.bgGradient || preset.theme.bgColor,
+                              }}
+                            >
+                              <div
+                                className="h-3.5 w-3/4 rounded-md"
+                                style={{ backgroundColor: preset.theme.accentColor }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-bold text-white truncate">{preset.name}</span>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Galería completa de fondos degradados */}
+                  <BackgroundPresetsGallery
+                    currentGradient={theme.bgGradient}
+                    currentBgType={theme.bgType}
+                    onSelect={(preset) => {
+                      setTheme((prev) => ({
+                        ...prev,
+                        bgType: 'gradient',
+                        bgGradient: preset.gradient,
+                        bgImageUrl: undefined,
+                        cardTextColor: preset.textColor,
+                        cardBgColor: preset.cardBg,
+                        accentColor: preset.accent,
+                        presetId: 'custom',
+                      }));
+                    }}
+                    onResetToSolid={() => {
+                      setTheme((prev) => ({
+                        ...prev,
+                        bgType: 'solid',
+                        bgGradient: undefined,
+                        bgImageUrl: undefined,
+                        bgColor: '#0f172a',
+                        cardTextColor: '#ffffff',
+                        cardBgColor: '#1e293b',
+                        accentColor: '#38bdf8',
+                        presetId: 'custom',
+                      }));
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* SUB-TAB C: TODA LA PALETA DE COLORES, TIPOGRAFÍA Y BOTONES */}
+              {designSubTab === 'palette' && (
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-6">
+                  <div>
+                    <h2 className="text-base font-bold text-white flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-sky-400" />
+                      <span>Paleta de colores personalizada</span>
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Ajusta cada color de tu tarjeta libremente.
+                    </p>
+                  </div>
+
+                  {/* 4 Full Color Pickers */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Color de fondo
+                      </label>
+                      <label className="flex items-center gap-3 bg-slate-950 px-3 py-2.5 rounded-xl border border-slate-800 cursor-pointer min-h-[48px]">
+                        <input
+                          type="color"
+                          value={theme.bgColor || '#0f172a'}
+                          onChange={(e) =>
+                            setTheme((prev) => ({
+                              ...prev,
+                              bgColor: e.target.value,
+                              bgType: 'solid',
+                              bgGradient: undefined,
+                              bgImageUrl: undefined,
+                              presetId: 'custom',
+                            }))
+                          }
+                          className="w-8 h-8 rounded-lg cursor-pointer border-none bg-transparent shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-mono text-white uppercase">
+                            {theme.bgColor || '#0F172A'}
+                          </span>
+                          <span className="block text-[11px] text-slate-500">Fondo general sólido</span>
+                        </div>
+                      </label>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Color de botones / tarjetas
+                      </label>
+                      <label className="flex items-center gap-3 bg-slate-950 px-3 py-2.5 rounded-xl border border-slate-800 cursor-pointer min-h-[48px]">
+                        <input
+                          type="color"
+                          value={theme.cardBgColor || '#1e293b'}
+                          onChange={(e) =>
+                            setTheme((prev) => ({
+                              ...prev,
+                              cardBgColor: e.target.value,
+                              presetId: 'custom',
+                            }))
+                          }
+                          className="w-8 h-8 rounded-lg cursor-pointer border-none bg-transparent shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-mono text-white uppercase">
+                            {theme.cardBgColor || '#1E293B'}
+                          </span>
+                          <span className="block text-[11px] text-slate-500">Relleno de enlaces</span>
+                        </div>
+                      </label>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Color de texto
+                      </label>
+                      <label className="flex items-center gap-3 bg-slate-950 px-3 py-2.5 rounded-xl border border-slate-800 cursor-pointer min-h-[48px]">
+                        <input
+                          type="color"
+                          value={theme.cardTextColor || '#ffffff'}
+                          onChange={(e) =>
+                            setTheme((prev) => ({
+                              ...prev,
+                              cardTextColor: e.target.value,
+                              presetId: 'custom',
+                            }))
+                          }
+                          className="w-8 h-8 rounded-lg cursor-pointer border-none bg-transparent shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-mono text-white uppercase">
+                            {theme.cardTextColor || '#FFFFFF'}
+                          </span>
+                          <span className="block text-[11px] text-slate-500">Nombre, bio y títulos</span>
+                        </div>
+                      </label>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Color de acento / destacado
+                      </label>
+                      <label className="flex items-center gap-3 bg-slate-950 px-3 py-2.5 rounded-xl border border-slate-800 cursor-pointer min-h-[48px]">
+                        <input
+                          type="color"
+                          value={theme.accentColor || '#38bdf8'}
+                          onChange={(e) =>
+                            setTheme((prev) => ({
+                              ...prev,
+                              accentColor: e.target.value,
+                              presetId: 'custom',
+                            }))
+                          }
+                          className="w-8 h-8 rounded-lg cursor-pointer border-none bg-transparent shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-mono text-white uppercase">
+                            {theme.accentColor || '#38BDF8'}
+                          </span>
+                          <span className="block text-[11px] text-slate-500">Iconos y botón principal</span>
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Tipografía */}
+                  <div className="pt-4 border-t border-slate-800 space-y-2.5">
+                    <label className="block text-sm font-bold text-white">Tipografía</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        { id: 'sans', label: 'Moderna (Sans)' },
+                        { id: 'serif', label: 'Elegante (Serif)' },
+                        { id: 'rounded', label: 'Suave (Rounded)' },
+                        { id: 'mono', label: 'Técnica (Mono)' },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() =>
+                            setTheme((prev) => ({
+                              ...prev,
+                              fontStyle: f.id as ThemePreferences['fontStyle'],
+                              presetId: 'custom',
+                            }))
+                          }
+                          className={`min-h-[44px] py-2 px-3 rounded-xl text-xs font-semibold transition-all border cursor-pointer ${
+                            theme.fontStyle === f.id
+                              ? 'bg-sky-500 text-slate-950 border-sky-400'
+                              : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Forma de botones */}
+                  <div className="pt-4 border-t border-slate-800 space-y-2.5">
+                    <label className="block text-sm font-bold text-white">Forma de los botones</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        { id: 'rounded-lg', label: 'Redondeado' },
+                        { id: 'rounded-full', label: 'Píldora' },
+                        { id: 'rounded-none', label: 'Cuadrado' },
+                        { id: 'shadow-hard', label: 'Sombra Fuerte' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setTheme((prev) => ({
+                              ...prev,
+                              buttonStyle: opt.id as ThemePreferences['buttonStyle'],
+                              presetId: 'custom',
+                            }))
+                          }
+                          className={`min-h-[44px] px-3 py-2 text-xs font-semibold border transition-colors cursor-pointer ${
+                            opt.id === 'rounded-full'
+                              ? 'rounded-full'
+                              : opt.id === 'rounded-none'
+                              ? 'rounded-none'
+                              : 'rounded-xl'
+                          } ${
+                            theme.buttonStyle === opt.id
+                              ? 'bg-sky-500 text-slate-950 border-sky-400'
+                              : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Estilo / acabado de botones */}
+                  <div className="pt-4 border-t border-slate-800 space-y-2.5">
+                    <label className="block text-sm font-bold text-white">Acabado de los botones</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { id: 'filled', label: 'Sólido' },
+                        { id: 'outline', label: 'Contorno' },
+                        { id: 'glass', label: 'Cristal' },
+                      ].map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() =>
+                            setTheme((prev) => ({
+                              ...prev,
+                              buttonVariant: v.id as ThemePreferences['buttonVariant'],
+                              presetId: 'custom',
+                            }))
+                          }
+                          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                            theme.buttonVariant === v.id
+                              ? 'bg-sky-500 text-slate-950 border-sky-400'
+                              : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          {v.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ==================== STEP 4: LANGUAGE & TRANSLATIONS ==================== */}
+          {step === 4 && (
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-6">
-              {/* Theme Presets */}
+              {/* 1. Primary Language */}
               <div className="space-y-3">
                 <div>
-                  <h2 className="text-base font-bold text-white">Paleta de colores</h2>
+                  <h2 className="text-base font-bold text-white">Idioma principal de tu tarjeta</h2>
                   <p className="text-xs text-slate-400">
-                    Toca un estilo para ver cómo luce tu tarjeta al instante.
+                    Todos los botones de contacto (Guardar Contacto, Llamar, WhatsApp, QR) aparecerán en este idioma.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {THEME_PRESETS.map((preset) => {
-                    const isSelected = theme.presetId === preset.id && theme.bgType !== 'image';
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {SUPPORTED_LANGUAGES.map((lang) => {
+                    const isSelected = languageConfig.defaultLanguage === lang.code;
                     return (
                       <button
-                        key={preset.id}
+                        key={lang.code}
                         type="button"
-                        onClick={() =>
-                          setTheme({
-                            ...preset.theme,
-                            bgImageUrl: undefined,
-                            bgType: preset.theme.bgType || 'solid',
-                          })
-                        }
-                        className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                        onClick={() => handleSelectDefaultLanguage(lang.code)}
+                        className={`min-h-[82px] p-3.5 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
                           isSelected
-                            ? 'border-sky-400 ring-2 ring-sky-500/30 bg-slate-950'
-                            : 'border-slate-800 hover:border-slate-700 bg-slate-950/60'
+                            ? 'bg-sky-500/15 border-sky-400 text-white font-bold ring-1 ring-sky-400/40'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
                         }`}
                       >
-                        <div
-                          className="h-14 rounded-xl mb-2.5 p-2 flex flex-col justify-end border border-black/10"
-                          style={{
-                            background: preset.theme.bgGradient || preset.theme.bgColor,
-                          }}
-                        >
-                          <div
-                            className="h-3.5 w-3/4 rounded-md"
-                            style={{ backgroundColor: preset.theme.accentColor }}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-bold text-white truncate">{preset.name}</span>
-                          {isSelected && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
-                        </div>
+                        <span className="text-2xl">{lang.flag}</span>
+                        <span className="text-xs font-semibold">{lang.name}</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Button Shape Selector */}
+              {/* 2. Mode: Fixed vs Switcher */}
               <div className="pt-5 border-t border-slate-800 space-y-3">
-                <h2 className="text-sm font-bold text-white">Forma de los botones</h2>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: 'rounded-lg', label: 'Suave' },
-                    { id: 'rounded-full', label: 'Redondo' },
-                    { id: 'rounded-none', label: 'Recto' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() =>
-                        setTheme((prev) => ({
-                          ...prev,
-                          buttonStyle: opt.id as ThemePreferences['buttonStyle'],
-                        }))
-                      }
-                      className={`min-h-[44px] px-3 py-2 text-xs font-semibold border transition-colors cursor-pointer ${
-                        opt.id === 'rounded-full'
-                          ? 'rounded-full'
-                          : opt.id === 'rounded-none'
-                          ? 'rounded-none'
-                          : 'rounded-xl'
-                      } ${
-                        theme.buttonStyle === opt.id
-                          ? 'bg-sky-500 text-slate-950 border-sky-400'
-                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                <h2 className="text-sm font-bold text-white">¿Quieres permitir cambiar de idioma en tu tarjeta?</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setLanguageConfig((prev) => ({ ...prev, mode: 'fixed' }))}
+                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                      languageConfig.mode === 'fixed'
+                        ? 'bg-sky-500/15 border-sky-400 text-white'
+                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-bold">Solo 1 idioma fijo</span>
+                      {languageConfig.mode === 'fixed' && <Check className="w-4 h-4 text-sky-400" />}
+                    </div>
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      La tarjeta se muestra siempre en el idioma que elegiste arriba.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLanguageConfig((prev) => ({ ...prev, mode: 'switcher' }))}
+                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                      languageConfig.mode === 'switcher'
+                        ? 'bg-sky-500/15 border-sky-400 text-white'
+                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-bold">Selector con 1 clic (Bilingüe)</span>
+                      {languageConfig.mode === 'switcher' && <Check className="w-4 h-4 text-sky-400" />}
+                    </div>
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      Agrega un botón discreto arriba en tu tarjeta (ES ⇄ EN) para que tus clientes cambien de idioma.
+                    </p>
+                  </button>
                 </div>
               </div>
 
-              {/* Optional Custom Background Image */}
-              <div className="pt-5 border-t border-slate-800 space-y-3">
-                <button
-                  type="button"
-                  onClick={() => setShowCustomBgOption((v) => !v)}
-                  className="w-full flex items-center justify-between text-left text-sm font-semibold text-slate-200 hover:text-white cursor-pointer"
-                >
-                  <span className="flex items-center gap-2">
-                    <ImageIcon className="w-4 h-4 text-slate-400" />
-                    <span>Foto de fondo personalizada (opcional)</span>
-                  </span>
-                  <ChevronRight
-                    className={`w-4 h-4 text-slate-400 transition-transform ${
-                      showCustomBgOption ? 'rotate-90' : ''
-                    }`}
-                  />
-                </button>
-
-                {showCustomBgOption && (
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <input
-                      ref={bgInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleBgSelected}
-                      className="hidden"
-                      id="setup-bg-input"
-                    />
-                    <label
-                      htmlFor="setup-bg-input"
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      {uploadingBg ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>Procesando...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Upload className="w-4 h-4" />
-                          <span>{theme.bgImageUrl ? 'Cambiar foto de fondo' : 'Subir imagen de fondo'}</span>
-                        </>
-                      )}
-                    </label>
-                    {theme.bgImageUrl && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTheme((prev) => ({
-                            ...prev,
-                            bgType: 'solid',
-                            bgImageUrl: undefined,
-                          }))
-                        }
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 text-xs font-semibold cursor-pointer"
-                      >
-                        Quitar fondo
-                      </button>
-                    )}
+              {/* 3. Available languages & optional translations when switcher is enabled */}
+              {languageConfig.mode === 'switcher' && (
+                <div className="pt-5 border-t border-slate-800 space-y-5">
+                  <div className="space-y-2.5">
+                    <h3 className="text-sm font-bold text-white">Idiomas activos en el botón selector</h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {SUPPORTED_LANGUAGES.map((lang) => {
+                        const isEnabled = (languageConfig.availableLanguages || []).includes(lang.code);
+                        const isDefault = languageConfig.defaultLanguage === lang.code;
+                        return (
+                          <button
+                            key={lang.code}
+                            type="button"
+                            disabled={isDefault}
+                            onClick={() => handleToggleAvailableLanguage(lang.code)}
+                            className={`min-h-[44px] px-3 py-2 rounded-xl border flex items-center justify-between text-xs font-semibold transition-colors ${
+                              isEnabled
+                                ? 'bg-slate-950 border-sky-500/60 text-white'
+                                : 'bg-slate-950/40 border-slate-800 text-slate-500 hover:text-slate-300'
+                            } ${isDefault ? 'opacity-80 cursor-default' : 'cursor-pointer'}`}
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span>{lang.flag}</span>
+                              <span>{lang.name}</span>
+                            </span>
+                            {isEnabled && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
-              </div>
+
+                  {/* Bio translations for secondary languages */}
+                  {bio.trim().length > 0 && (
+                    <div className="space-y-3 pt-2 border-t border-slate-800/80">
+                      <h3 className="text-sm font-bold text-white">
+                        Traducción de tu biografía (opcional)
+                      </h3>
+                      {SUPPORTED_LANGUAGES.filter(
+                        (l) =>
+                          l.code !== languageConfig.defaultLanguage &&
+                          (languageConfig.availableLanguages || []).includes(l.code)
+                      ).map((lang) => (
+                        <div key={lang.code} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-xs font-semibold text-slate-300">
+                              {lang.flag} Biografía en {lang.name}
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleBioTranslationChange(
+                                  lang.code,
+                                  autoTranslateBio(bio, lang.code)
+                                )
+                              }
+                              className="text-xs font-semibold text-sky-400 hover:text-sky-300 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Wand2 className="w-3.5 h-3.5" />
+                              <span>Sugerir traducción</span>
+                            </button>
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={languageConfig.bioTranslations?.[lang.code] || ''}
+                            onChange={(e) => handleBioTranslationChange(lang.code, e.target.value)}
+                            placeholder={`Escribe tu biografía en ${lang.name}...`}
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-base sm:text-sm placeholder-slate-500 focus:outline-none focus:border-sky-500 resize-none"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Section names translation */}
+                  {distinctSectionNames.length > 0 && (
+                    <div className="space-y-3 pt-2 border-t border-slate-800/80">
+                      <h3 className="text-sm font-bold text-white">
+                        Nombres de secciones (opcional)
+                      </h3>
+                      <div className="space-y-2.5">
+                        {distinctSectionNames.map((sec) => (
+                          <div
+                            key={sec}
+                            className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2"
+                          >
+                            <span className="text-xs font-bold text-sky-300 block">{sec}</span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {SUPPORTED_LANGUAGES.filter(
+                                (l) =>
+                                  l.code !== languageConfig.defaultLanguage &&
+                                  (languageConfig.availableLanguages || []).includes(l.code)
+                              ).map((lang) => (
+                                <div key={lang.code} className="space-y-1">
+                                  <label className="text-[11px] text-slate-400 block">
+                                    {lang.flag} {lang.name}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={languageConfig.sectionTranslations?.[sec]?.[lang.code] || ''}
+                                    onChange={(e) =>
+                                      handleSectionTranslationChange(sec, lang.code, e.target.value)
+                                    }
+                                    placeholder={translateSectionName(sec, lang.code)}
+                                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-base sm:text-xs placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1470,7 +2072,10 @@ export function ClientSetupPage() {
             {step > 1 ? (
               <button
                 type="button"
-                onClick={() => setStep((s) => (s - 1) as WizardStep)}
+                onClick={() => {
+                  setStep((s) => (s - 1) as WizardStep);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 className="min-h-[48px] px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 font-semibold text-sm flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -1480,7 +2085,7 @@ export function ClientSetupPage() {
               <div />
             )}
 
-            {step < 3 ? (
+            {step < 4 ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1489,7 +2094,13 @@ export function ClientSetupPage() {
                 }}
                 className="min-h-[48px] px-6 py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm flex items-center gap-2 transition-colors cursor-pointer"
               >
-                <span>{step === 1 ? 'Continuar a Enlaces' : 'Continuar a Diseño'}</span>
+                <span>
+                  {step === 1
+                    ? 'Continuar a Enlaces'
+                    : step === 2
+                    ? 'Continuar a Diseño'
+                    : 'Continuar a Idioma'}
+                </span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             ) : (
@@ -1523,7 +2134,7 @@ export function ClientSetupPage() {
                 <Smartphone className="w-4 h-4 text-sky-400" />
                 <span>Vista previa en vivo</span>
               </span>
-              <span className="text-xs text-slate-500">Se actualiza mientras escribes</span>
+              <span className="text-xs text-slate-500">Se actualiza al instante</span>
             </div>
 
             <div className="w-full rounded-[40px] border-[9px] border-slate-800 bg-slate-950 shadow-2xl overflow-hidden">
@@ -1555,7 +2166,7 @@ export function ClientSetupPage() {
             </button>
           )}
 
-          {step < 3 ? (
+          {step < 4 ? (
             <button
               type="button"
               onClick={() => {
@@ -1564,7 +2175,13 @@ export function ClientSetupPage() {
               }}
               className="flex-1 min-h-[48px] px-5 py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              <span>{step === 1 ? 'Siguiente: Enlaces' : 'Siguiente: Diseño'}</span>
+              <span>
+                {step === 1
+                  ? 'Siguiente: Enlaces'
+                  : step === 2
+                  ? 'Siguiente: Diseño'
+                  : 'Siguiente: Idioma'}
+              </span>
               <ChevronRight className="w-4 h-4" />
             </button>
           ) : (

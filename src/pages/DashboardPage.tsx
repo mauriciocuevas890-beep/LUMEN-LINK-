@@ -3690,7 +3690,7 @@ export function DashboardPage() {
 
         const handleCopySetupWhatsApp = async () => {
           if (!shareableSetupUrl) return;
-          const message = `¡Hola ${clientFirstName}! Ya preparé tu tarjeta digital NFC. Solo entra a este enlace privado (no necesitas crear cuenta ni contraseña) para subir tu foto, poner tus redes y elegir tus colores en 3 pasos:\n\n${shareableSetupUrl}`;
+          const message = `¡Hola ${clientFirstName}! Ya preparé tu tarjeta digital NFC. Solo entra a este enlace privado (no necesitas crear cuenta ni contraseña) para subir tu foto, portada o fondo, agregar tus redes, elegir tus colores e idioma en 4 pasos:\n\n${shareableSetupUrl}`;
           const ok = await copyToClipboard(message);
           if (ok) {
             setCopiedSetupWhatsapp(true);
@@ -3709,7 +3709,7 @@ export function DashboardPage() {
                     <span>Link de Llenado Privado</span>
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
-                    Para <strong className="text-slate-200">{clientFirstName}</strong> (@{setupLinkModalClient.username}). Tu cliente entra directo sin crear cuenta ni contraseña y llena su foto, redes y diseño en 3 pasos.
+                    Para <strong className="text-slate-200">{clientFirstName}</strong> (@{setupLinkModalClient.username}). Tu cliente entra directo sin crear cuenta ni contraseña y configura sus datos, enlaces, fotos de portada/fondo, paleta de colores e idioma en 4 pasos.
                   </p>
                 </div>
                 <button

@@ -142,6 +142,7 @@ service cloud.firestore {
           'avatarUrl',
           'theme_preferences',
           'vcard_details',
+          'language',
           'updatedAt',
           'setupCompletedAt',
           'setupTokenRef'
