@@ -1600,6 +1600,38 @@ export function ClientPortalPage() {
                       className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-hidden focus:ring-2 focus:ring-sky-500 resize-none"
                     />
                   </div>
+
+                  {/* Toggle: Ocultar @usuario */}
+                  <div className="flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800">
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        Ocultar @{profileData?.username || 'usuario'} en la tarjeta
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Muestra únicamente tu nombre sin el @ debajo. Tu enlace público no cambia.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(theme.hideUsername)}
+                      onClick={() =>
+                        setTheme((prev) => ({
+                          ...prev,
+                          hideUsername: !prev.hideUsername,
+                        }))
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                        theme.hideUsername ? 'bg-sky-500' : 'bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                          theme.hideUsername ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               )}
 

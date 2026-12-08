@@ -16,6 +16,7 @@ export interface ThemePreferences {
   buttonStyle: 'rounded-lg' | 'rounded-full' | 'rounded-none' | 'shadow-hard';
   buttonVariant: 'filled' | 'outline' | 'glass';
   accentColor: string;
+  hideUsername?: boolean; // When true, hides the @username tag below the display name
 }
 
 export interface VCardDetails {

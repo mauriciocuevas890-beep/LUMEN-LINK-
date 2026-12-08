@@ -1130,6 +1130,37 @@ export function ClientSetupPage() {
                     maxLength={120}
                     className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-base sm:text-sm placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                   />
+
+                  <div className="mt-3 flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-slate-950 border border-slate-800">
+                    <div>
+                      <p className="text-xs font-semibold text-white">
+                        Ocultar @{profileDoc?.username || 'usuario'} en la tarjeta
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Deja solo tu nombre visible debajo de la foto.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(theme.hideUsername)}
+                      onClick={() =>
+                        setTheme((prev) => ({
+                          ...prev,
+                          hideUsername: !prev.hideUsername,
+                        }))
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                        theme.hideUsername ? 'bg-sky-500' : 'bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                          theme.hideUsername ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1582,6 +1613,7 @@ export function ClientSetupPage() {
                                 bgType: preset.theme.bgType || 'solid',
                                 cardTemplateUrl: prev.cardTemplateUrl,
                                 cardTemplateOpacity: prev.cardTemplateOpacity,
+                                hideUsername: prev.hideUsername,
                               }))
                             }
                             className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${

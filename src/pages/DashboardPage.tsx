@@ -1757,6 +1757,38 @@ export function DashboardPage() {
                     className="w-full px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm focus:outline-none focus:border-sky-500"
                   />
                 </div>
+
+                {/* Toggle: Ocultar @usuario en la tarjeta */}
+                <div className="flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800">
+                  <div>
+                    <p className="text-xs font-bold text-white">
+                      Ocultar @{(activeClient ? activeClient.username : profile?.username) || 'usuario'} en la tarjeta
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Tu enlace público seguirá funcionando igual, solo deja de mostrarse el @ debajo del nombre.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(localTheme.hideUsername)}
+                    onClick={() =>
+                      setLocalTheme((prev) => ({
+                        ...prev,
+                        hideUsername: !prev.hideUsername,
+                      }))
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      localTheme.hideUsername ? 'bg-sky-500' : 'bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                        localTheme.hideUsername ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
 
               {/* Preset Themes Selector */}
@@ -1773,7 +1805,13 @@ export function DashboardPage() {
                       <button
                         key={preset.id}
                         type="button"
-                        onClick={() => setLocalTheme({ ...preset.theme, presetId: preset.id })}
+                        onClick={() =>
+                          setLocalTheme((prev) => ({
+                            ...preset.theme,
+                            presetId: preset.id,
+                            hideUsername: prev.hideUsername,
+                          }))
+                        }
                         className={`p-3 rounded-2xl border text-left flex flex-col justify-between transition-all ${
                           isSelected
                             ? 'border-sky-500 ring-2 ring-sky-500/20 bg-slate-800'

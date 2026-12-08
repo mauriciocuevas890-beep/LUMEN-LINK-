@@ -518,7 +518,9 @@ export function ProfileView({
         {/* Display Name & Username */}
         <h1
           id="profile-display-name"
-          className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-1 flex items-center justify-center gap-2"
+          className={`text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center justify-center gap-2 ${
+            theme.hideUsername ? 'mb-3' : 'mb-1'
+          }`}
           style={{ color: theme.cardTextColor }}
         >
           <span>{profile.displayName || profile.username}</span>
@@ -538,13 +540,15 @@ export function ProfileView({
           )}
         </h1>
 
-        <div
-          id="profile-username-tag"
-          className="text-sm font-medium opacity-75 mb-3 flex items-center gap-1"
-          style={{ color: theme.cardTextColor }}
-        >
-          <span>@{profile.username}</span>
-        </div>
+        {!theme.hideUsername && (
+          <div
+            id="profile-username-tag"
+            className="text-sm font-medium opacity-75 mb-3 flex items-center gap-1"
+            style={{ color: theme.cardTextColor }}
+          >
+            <span>@{profile.username}</span>
+          </div>
+        )}
 
         {/* Bio */}
         {profile.bio && (
