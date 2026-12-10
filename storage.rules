@@ -1,0 +1,66 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email in [
+        'mauriciocuevas890@gmail.com',
+        'maurinini@gmail.com',
+        'mauri_cuevas@outlook.com'
+      ];
+    }
+
+    function isValidImageUpload(maxBytes) {
+      return request.resource != null &&
+             request.resource.size < maxBytes &&
+             request.resource.contentType.matches('image/.*');
+    }
+
+    function canManageProfile(profileId) {
+      let p = firestore.get(/databases/(default)/documents/profiles/$(profileId)).data;
+      return isAdmin() || (
+        isSignedIn() && (
+          ('ownerUid' in p && p.ownerUid == request.auth.uid) ||
+          ('clientUid' in p && p.clientUid == request.auth.uid) ||
+          ('clientEmail' in p && p.clientEmail == request.auth.token.email)
+        )
+      );
+    }
+
+    function hasValidSetupInvite(token, profileId) {
+      let inv = firestore.get(/databases/(default)/documents/setup_invites/$(token)).data;
+      return 'active' in inv && inv.active == true &&
+             'profileId' in inv && inv.profileId == profileId;
+    }
+
+    // Public read so digital NFC card images load directly from Firebase Storage CDN
+    match /users/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+                            (request.auth.uid == userId || isAdmin()) &&
+                            isValidImageUpload(5 * 1024 * 1024);
+    }
+
+    match /profiles/{profileId}/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+                            isValidImageUpload(5 * 1024 * 1024) &&
+                            canManageProfile(profileId);
+    }
+
+    // Token-gated client self-setup uploads (no account required)
+    match /setup_uploads/{token}/{profileId}/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isValidImageUpload(3 * 1024 * 1024) &&
+                            hasValidSetupInvite(token, profileId);
+    }
+
+    // Default deny for everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

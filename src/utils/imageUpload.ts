@@ -1,36 +1,75 @@
+import type { ThemePreferences } from '../types';
+
 /**
  * Image upload and optimization utilities for Profile Avatars and Backgrounds.
- * Compresses images client-side into lightweight high-definition Data URLs
- * that save directly and immediately to Firestore.
+ * Automatically compresses uploaded images client-side into lightweight WebP Data URLs
+ * (25-40% smaller than JPEG) with seamless JPEG fallback if a browser lacks a WebP encoder.
  */
 
 export interface ImageProcessingOptions {
   maxWidth?: number;
   maxHeight?: number;
   quality?: number; // 0.1 to 1.0
-  format?: 'image/jpeg' | 'image/webp' | 'image/png';
+  format?: 'image/webp' | 'image/jpeg' | 'image/png';
 }
 
 export const AVATAR_OPTIONS: ImageProcessingOptions = {
   maxWidth: 400,
   maxHeight: 400,
-  quality: 0.82,
-  format: 'image/jpeg',
+  quality: 0.8,
+  format: 'image/webp',
 };
 
 export const BACKGROUND_OPTIONS: ImageProcessingOptions = {
   maxWidth: 960,
   maxHeight: 720,
-  quality: 0.75,
-  format: 'image/jpeg',
+  quality: 0.74,
+  format: 'image/webp',
 };
 
 export const CARD_TEMPLATE_OPTIONS: ImageProcessingOptions = {
   maxWidth: 800,
   maxHeight: 1200,
-  quality: 0.78,
-  format: 'image/jpeg',
+  quality: 0.76,
+  format: 'image/webp',
 };
+
+function encodeCanvasSmart(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  options: ImageProcessingOptions,
+  sourceMimeType?: string
+): string {
+  const quality = options.quality ?? 0.8;
+  const preferredFormat =
+    sourceMimeType === 'image/png' && options.format === 'image/png'
+      ? 'image/png'
+      : options.format || 'image/webp';
+
+  if (preferredFormat === 'image/jpeg') {
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'source-over';
+    return canvas.toDataURL('image/jpeg', quality);
+  }
+
+  const encoded = canvas.toDataURL(preferredFormat, quality);
+
+  // Some older Safari/iOS WebViews silently fall back to huge PNG when requesting WebP;
+  // detect that and fall back cleanly to optimized JPEG instead.
+  if (preferredFormat === 'image/webp' && !encoded.startsWith('data:image/webp')) {
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'source-over';
+    return canvas.toDataURL('image/jpeg', quality);
+  }
+
+  return encoded;
+}
 
 /**
  * Validates whether the selected file is an image and within acceptable size limits.
@@ -53,7 +92,7 @@ export function validateImageFile(file: File, maxSizeBytes = 25 * 1024 * 1024): 
 }
 
 /**
- * Reads an image file and processes/compresses it using HTML5 Canvas.
+ * Reads an image file and processes/compresses it into lightweight WebP using HTML5 Canvas.
  */
 export function processImageFile(file: File, options: ImageProcessingOptions = AVATAR_OPTIONS): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -93,29 +132,15 @@ export function processImageFile(file: File, options: ImageProcessingOptions = A
 
           const ctx = canvas.getContext('2d');
           if (!ctx) {
-            // Fallback to original data URL if 2D context is unavailable
             resolve(readerEvent.target?.result as string);
             return;
           }
 
-          // Render with smooth scaling
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
-
-          // For PNGs with transparency if requested, keep PNG; otherwise JPEG
-          const outputFormat = file.type === 'image/png' && options.format === 'image/png' 
-            ? 'image/png' 
-            : options.format || 'image/jpeg';
-
-          if (outputFormat === 'image/jpeg') {
-            // Fill background with white to avoid black backgrounds behind transparent PNGs
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, width, height);
-          }
-
           ctx.drawImage(img, 0, 0, width, height);
 
-          const compressedDataUrl = canvas.toDataURL(outputFormat, options.quality || 0.85);
+          const compressedDataUrl = encodeCanvasSmart(canvas, ctx, width, height, options, file.type);
           resolve(compressedDataUrl);
         } catch (err) {
           reject(err);
@@ -139,6 +164,95 @@ export function processImageFile(file: File, options: ImageProcessingOptions = A
 
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * Automatically converts an existing legacy JPG/PNG Data URL into WebP if smaller.
+ * External https:// URLs or already-WebP images are returned immediately untouched.
+ */
+export function optimizeDataUrlToWebp(
+  dataUrl: string | undefined,
+  options: ImageProcessingOptions
+): Promise<string | undefined> {
+  if (!dataUrl || typeof dataUrl !== 'string') {
+    return Promise.resolve(dataUrl);
+  }
+
+  const trimmed = dataUrl.trim();
+  if (
+    !trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('data:image/webp') ||
+    trimmed.startsWith('data:image/svg')
+  ) {
+    return Promise.resolve(trimmed);
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxWidth = options.maxWidth || 800;
+        const maxHeight = options.maxHeight || 800;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > height && width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        } else if (height >= width && height > maxHeight) {
+          width = Math.round((width * maxHeight) / height);
+          height = maxHeight;
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(trimmed);
+          return;
+        }
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const webpUrl = canvas.toDataURL('image/webp', options.quality ?? 0.78);
+        if (webpUrl.startsWith('data:image/webp') && webpUrl.length < trimmed.length) {
+          resolve(webpUrl);
+        } else {
+          resolve(trimmed);
+        }
+      } catch {
+        resolve(trimmed);
+      }
+    };
+    img.onerror = () => resolve(trimmed);
+    img.src = trimmed;
+  });
+}
+
+/**
+ * Automatically upgrades legacy JPG/PNG avatar, background, and card template images to WebP when saving a profile.
+ */
+export async function optimizeProfileImagesToWebp(
+  avatarUrl: string | undefined,
+  theme: ThemePreferences
+): Promise<{ avatarUrl: string; theme: ThemePreferences }> {
+  const [optAvatar, optBg, optTemplate] = await Promise.all([
+    optimizeDataUrlToWebp(avatarUrl, AVATAR_OPTIONS),
+    optimizeDataUrlToWebp(theme.bgImageUrl, BACKGROUND_OPTIONS),
+    optimizeDataUrlToWebp(theme.cardTemplateUrl, CARD_TEMPLATE_OPTIONS),
+  ]);
+
+  return {
+    avatarUrl: optAvatar ?? '',
+    theme: {
+      ...theme,
+      ...(optBg !== undefined ? { bgImageUrl: optBg } : {}),
+      ...(optTemplate !== undefined ? { cardTemplateUrl: optTemplate } : {}),
+    },
+  };
 }
 
 /**

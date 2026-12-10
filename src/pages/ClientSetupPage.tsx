@@ -66,6 +66,7 @@ import {
   processImageFile,
   validateImageFile,
 } from '../utils/imageUpload';
+import { prepareProfileImagesForSave } from '../utils/storageUpload';
 import {
   SUPPORTED_LANGUAGES,
   autoTranslateBio,
@@ -694,14 +695,26 @@ export function ClientSetupPage() {
         sectionTranslations: languageConfig.sectionTranslations || {},
       };
 
+      const prepared = await prepareProfileImagesForSave({
+        avatarUrl: avatarUrl || '',
+        theme,
+        ownerType: 'profile',
+        targetId: profileDoc.id,
+        setupToken: token,
+      });
+      const nextAvatarUrl = prepared.avatarUrl;
+      const nextTheme = prepared.theme;
+      if (nextAvatarUrl !== (avatarUrl || '')) setAvatarUrl(nextAvatarUrl);
+      if (nextTheme !== theme) setTheme(nextTheme);
+
       const profileRef = doc(db, 'profiles', profileDoc.id);
       batch.update(
         profileRef,
         cleanFirestoreData({
           displayName: displayName.trim(),
           bio: bio.trim(),
-          avatarUrl: avatarUrl || '',
-          theme_preferences: theme,
+          avatarUrl: nextAvatarUrl,
+          theme_preferences: nextTheme,
           vcard_details: updatedVcard,
           language: normalizedLanguage,
           setupCompletedAt: now,

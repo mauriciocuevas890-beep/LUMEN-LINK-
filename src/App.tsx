@@ -1,9 +1,7 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import { PublicProfilePage } from './pages/PublicProfilePage';
 import { ProfileSkeleton } from './components/ProfileSkeleton';
-import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
@@ -21,10 +19,9 @@ function safeLazy<T extends React.ComponentType<any>>(
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         const mod = await factory();
-        // Support both named export and default export
         const Component = componentName
           ? mod[componentName] || mod.default
-          : mod.default || (mod[Object.keys(mod)[0]]);
+          : mod.default || mod[Object.keys(mod)[0]];
 
         if (!Component) {
           throw new Error(`Component ${componentName || 'default'} not found in module`);
@@ -42,53 +39,63 @@ function safeLazy<T extends React.ComponentType<any>>(
   });
 }
 
-// Code-split heavy routes with resilient retry logic
-const HomePage = safeLazy(() => import('./pages/HomePage'), 'HomePage');
-const AuthPage = safeLazy(() => import('./pages/AuthPage'), 'AuthPage');
-const OnboardingPage = safeLazy(() => import('./pages/OnboardingPage'), 'OnboardingPage');
-const DashboardPage = safeLazy(() => import('./pages/DashboardPage'), 'DashboardPage');
-const ClientPortalPage = safeLazy(() => import('./pages/ClientPortalPage'), 'ClientPortalPage');
+// Lazy-load AuthProvider + dashboard/management routes only when visited
+const AuthenticatedApp = safeLazy(() => import('./components/AuthenticatedApp'), 'AuthenticatedApp');
 const ClientSetupPage = safeLazy(() => import('./pages/ClientSetupPage'), 'ClientSetupPage');
+
+// Serve query-param NFC links (/?u=..., /?username=...) directly without booting AuthProvider
+function RootRoute() {
+  const [searchParams] = useSearchParams();
+  const queryUsername =
+    searchParams.get('u') ||
+    searchParams.get('username') ||
+    searchParams.get('profile') ||
+    searchParams.get('p') ||
+    searchParams.get('client');
+
+  if (queryUsername && queryUsername.trim()) {
+    return <PublicProfilePage />;
+  }
+
+  return <AuthenticatedApp view="home" />;
+}
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <ErrorBoundary>
-          <Suspense fallback={<ProfileSkeleton />}>
-            <Routes>
-            {/* Landing / Welcome route */}
-            <Route path="/" element={<HomePage />} />
+    <BrowserRouter>
+      <ErrorBoundary>
+        <Suspense fallback={<ProfileSkeleton />}>
+          <Routes>
+            {/* Landing or instant query-param public profile (?u=...) */}
+            <Route path="/" element={<RootRoute />} />
 
-            {/* Authentication route */}
-            <Route path="/auth" element={<AuthPage />} />
-
-            {/* New user onboarding and username claiming */}
-            <Route path="/onboarding" element={<OnboardingPage />} />
+            {/* Authentication & Onboarding (lazy-loaded with AuthProvider) */}
+            <Route path="/auth" element={<AuthenticatedApp view="auth" />} />
+            <Route path="/onboarding" element={<AuthenticatedApp view="onboarding" />} />
 
             {/* Private Admin Dashboard (Master view of all client profiles) */}
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/admin" element={<DashboardPage />} />
+            <Route path="/dashboard" element={<AuthenticatedApp view="dashboard" />} />
+            <Route path="/admin" element={<AuthenticatedApp view="dashboard" />} />
 
-            {/* Client Dedicated Page (Solo su perfil y su información) */}
-            <Route path="/client/:clientId" element={<ClientPortalPage />} />
-            <Route path="/client" element={<ClientPortalPage />} />
-            <Route path="/cliente/:clientId" element={<ClientPortalPage />} />
-            <Route path="/cliente" element={<ClientPortalPage />} />
-            <Route path="/clientes/:clientId" element={<ClientPortalPage />} />
-            <Route path="/clientes" element={<ClientPortalPage />} />
-            <Route path="/portal/:clientId" element={<ClientPortalPage />} />
-            <Route path="/portal" element={<ClientPortalPage />} />
-            <Route path="/perfil/:clientId" element={<ClientPortalPage />} />
-            <Route path="/perfil" element={<ClientPortalPage />} />
-            <Route path="/c/:clientId" element={<ClientPortalPage />} />
-            <Route path="/c" element={<ClientPortalPage />} />
+            {/* Client Dedicated Page */}
+            <Route path="/client/:clientId" element={<AuthenticatedApp view="client" />} />
+            <Route path="/client" element={<AuthenticatedApp view="client" />} />
+            <Route path="/cliente/:clientId" element={<AuthenticatedApp view="client" />} />
+            <Route path="/cliente" element={<AuthenticatedApp view="client" />} />
+            <Route path="/clientes/:clientId" element={<AuthenticatedApp view="client" />} />
+            <Route path="/clientes" element={<AuthenticatedApp view="client" />} />
+            <Route path="/portal/:clientId" element={<AuthenticatedApp view="client" />} />
+            <Route path="/portal" element={<AuthenticatedApp view="client" />} />
+            <Route path="/perfil/:clientId" element={<AuthenticatedApp view="client" />} />
+            <Route path="/perfil" element={<AuthenticatedApp view="client" />} />
+            <Route path="/c/:clientId" element={<AuthenticatedApp view="client" />} />
+            <Route path="/c" element={<AuthenticatedApp view="client" />} />
 
             {/* Guided Client Self-Setup Link (Token-Gated, No Account Required) */}
             <Route path="/configurar/:token" element={<ClientSetupPage />} />
             <Route path="/setup/:token" element={<ClientSetupPage />} />
 
-            {/* Public Profile Routes (instant rendering without heavy dashboard bundle) */}
+            {/* Public Profile Routes (zero AuthProvider overhead, instant REST hydration) */}
             <Route path="/u/:username" element={<PublicProfilePage />} />
             <Route path="/user/:username" element={<PublicProfilePage />} />
             <Route path="/profile/:username" element={<PublicProfilePage />} />
@@ -102,10 +109,7 @@ export default function App() {
         </Suspense>
       </ErrorBoundary>
 
-        {/* Global PWA install banner & offline indicator */}
-        <PWAInstallBanner />
-        <OfflineIndicator />
-      </BrowserRouter>
-    </AuthProvider>
+      <OfflineIndicator />
+    </BrowserRouter>
   );
 }

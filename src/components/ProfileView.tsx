@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
 import {
   UserCheck,
   Share2,
@@ -40,8 +39,6 @@ import { copyToClipboard } from '../utils/clipboard';
 import { getOfficialBrandIcon } from './BrandIcons';
 import { parseVideoUrl } from '../utils/videoHelper';
 import { LeadContactItem } from '../types';
-import { doc, updateDoc, arrayUnion } from 'firebase/firestore';
-import { db } from '../firebase/config';
 import { t, SUPPORTED_LANGUAGES, translateSectionName, getTranslatedBio } from '../utils/i18n';
 
 // Lazy-load heavy subcomponents & modals on demand so initial card shell paints in milliseconds
@@ -129,6 +126,10 @@ export function ProfileView({
       const isClientDoc = (profile as any).ownerUid !== undefined;
       const collectionName = isClientDoc ? 'profiles' : 'users';
       if (profileId) {
+        const [{ doc, updateDoc, arrayUnion }, { db }] = await Promise.all([
+          import('firebase/firestore'),
+          import('../firebase/config'),
+        ]);
         const docRef = doc(db, collectionName, profileId);
         await updateDoc(docRef, {
           capturedLeads: arrayUnion(newLead),
@@ -342,7 +343,7 @@ export function ProfileView({
       {/* Uploaded Background Image Layer */}
       {theme.bgImageUrl && (
         <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none transition-all duration-300"
+          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none transition-all duration-300 transform-gpu will-change-transform"
           style={{
             backgroundImage: `url(${theme.bgImageUrl})`,
             opacity: theme.bgImageOpacity ?? 0.85,
@@ -375,15 +376,12 @@ export function ProfileView({
         <div className="w-full flex items-center justify-between mb-4 sm:mb-6">
           {/* Top-left: One-click Language Switcher (when enabled in settings) */}
           {showLanguageSwitcher ? (
-            <motion.button
+            <button
               id="top-left-lang-switcher"
               type="button"
               onClick={handleToggleLanguage}
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 450, damping: 25 }}
               title={`Idioma actual: ${currentLang.toUpperCase()} • Clic para cambiar`}
-              className="min-h-[44px] px-3.5 py-2 rounded-full backdrop-blur-md bg-black/15 hover:bg-black/25 dark:bg-white/10 dark:hover:bg-white/20 transition-all flex items-center justify-center gap-1.5 text-xs font-bold select-none border border-white/10 shadow-sm cursor-pointer"
+              className="min-h-[44px] px-3.5 py-2 rounded-full backdrop-blur-md bg-black/15 hover:bg-black/25 dark:bg-white/10 dark:hover:bg-white/20 transition-all duration-150 hover:scale-105 active:scale-95 flex items-center justify-center gap-1.5 text-xs font-bold select-none border border-white/10 shadow-sm cursor-pointer"
               style={{ color: theme.cardTextColor }}
             >
               <Languages className="w-4 h-4 text-sky-400" />
@@ -392,34 +390,30 @@ export function ProfileView({
               <span className="uppercase text-[11px] opacity-70">
                 {availableLangs.find((l) => l !== currentLang) || (currentLang === 'es' ? 'en' : 'es')}
               </span>
-            </motion.button>
+            </button>
           ) : (
             <div />
           )}
 
           <div className="flex items-center gap-2">
-            <motion.button
+            <button
               id="qr-profile-btn"
+              type="button"
               onClick={() => setShowQRModal(true)}
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.92 }}
-              transition={{ type: 'spring', stiffness: 450, damping: 25 }}
               title={t('viewQr', currentLang)}
-              className="min-h-[44px] min-w-[44px] p-2.5 rounded-full backdrop-blur-md bg-black/10 hover:bg-black/20 dark:bg-white/10 dark:hover:bg-white/20 transition-all flex items-center justify-center gap-1.5 text-xs font-medium select-none"
+              className="min-h-[44px] min-w-[44px] p-2.5 rounded-full backdrop-blur-md bg-black/10 hover:bg-black/20 dark:bg-white/10 dark:hover:bg-white/20 transition-all duration-150 hover:scale-105 active:scale-92 flex items-center justify-center gap-1.5 text-xs font-medium select-none"
               style={{ color: theme.cardTextColor }}
             >
               <QrCode className="w-4 h-4" />
               <span className="hidden sm:inline">QR</span>
-            </motion.button>
+            </button>
 
-            <motion.button
+            <button
               id="share-profile-btn"
+              type="button"
               onClick={handleShare}
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.92 }}
-              transition={{ type: 'spring', stiffness: 450, damping: 25 }}
               title={t('share', currentLang)}
-              className="min-h-[44px] min-w-[44px] p-2.5 rounded-full backdrop-blur-md bg-black/10 hover:bg-black/20 dark:bg-white/10 dark:hover:bg-white/20 transition-all flex items-center justify-center gap-1.5 text-xs font-medium select-none"
+              className="min-h-[44px] min-w-[44px] p-2.5 rounded-full backdrop-blur-md bg-black/10 hover:bg-black/20 dark:bg-white/10 dark:hover:bg-white/20 transition-all duration-150 hover:scale-105 active:scale-92 flex items-center justify-center gap-1.5 text-xs font-medium select-none"
               style={{ color: theme.cardTextColor }}
             >
               {copied ? (
@@ -433,7 +427,7 @@ export function ProfileView({
                   <span className="hidden sm:inline">{t('share', currentLang)}</span>
                 </>
               )}
-            </motion.button>
+            </button>
           </div>
         </div>
 
@@ -444,8 +438,8 @@ export function ProfileView({
             <img
               src={theme.cardTemplateUrl}
               alt="Plantilla de tarjeta"
-              loading="lazy"
               decoding="async"
+              fetchPriority="high"
               className="w-full h-full object-cover"
               style={{ opacity: theme.cardTemplateOpacity ?? 0.95 }}
             />
@@ -565,39 +559,32 @@ export function ProfileView({
         {hasPhone && (
           <div className="w-full mb-5 space-y-2">
             <div className="grid grid-cols-2 gap-2.5">
-              <motion.a
+              <a
                 id="direct-call-btn"
                 href={`tel:${cleanPhoneDigits}`}
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.95 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-                className="py-3 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-colors select-none"
+                className="py-3 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all duration-150 hover:scale-[1.02] active:scale-[0.95] select-none"
               >
                 <PhoneCall className="w-4 h-4 text-slate-950" />
                 <span>{t('call', currentLang)}</span>
-              </motion.a>
+              </a>
 
-              <motion.a
+              <a
                 id="direct-whatsapp-btn"
                 href={`https://wa.me/${cleanPhoneDigits.replace(/^\+/, '')}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => handleLinkClick(e, `https://wa.me/${cleanPhoneDigits.replace(/^\+/, '')}`)}
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.95 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-                className="py-3 px-4 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 transition-colors select-none"
+                className="py-3 px-4 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 transition-all duration-150 hover:scale-[1.02] active:scale-[0.95] select-none"
               >
                 <MessageCircle className="w-4 h-4 text-slate-950" />
                 <span>{t('whatsapp', currentLang)}</span>
-              </motion.a>
+              </a>
             </div>
 
-            <motion.button
+            <button
               type="button"
               onClick={handleCopyPhone}
-              whileTap={{ scale: 0.97 }}
-              className="w-full py-2 px-3 rounded-xl border backdrop-blur-md text-[11px] font-medium flex items-center justify-center gap-1.5 opacity-80 hover:opacity-100 transition-all select-none"
+              className="w-full py-2 px-3 rounded-xl border backdrop-blur-md text-[11px] font-medium flex items-center justify-center gap-1.5 opacity-80 hover:opacity-100 active:scale-[0.97] transition-all duration-150 select-none"
               style={{
                 borderColor: theme.cardBorderColor || 'rgba(255,255,255,0.2)',
                 color: theme.cardTextColor,
@@ -615,20 +602,18 @@ export function ProfileView({
                   <span>{rawPhone}</span>
                 </>
               )}
-            </motion.button>
+            </button>
           </div>
         )}
 
         {/* vCard "Save Contact" Button */}
         {hasVCard && (
           <div className="w-full mb-8">
-            <motion.button
+            <button
               id="save-contact-button"
+              type="button"
               onClick={handleSaveContact}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.96 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-              className={`w-full py-3.5 px-6 font-semibold flex items-center justify-center gap-2.5 shadow-lg select-none ${getButtonRadiusClass(
+              className={`w-full py-3.5 px-6 font-semibold flex items-center justify-center gap-2.5 shadow-lg transition-transform duration-150 hover:scale-[1.02] active:scale-[0.96] select-none ${getButtonRadiusClass(
                 theme.buttonStyle
               )}`}
               style={{
@@ -647,17 +632,14 @@ export function ProfileView({
                   <span>{t('saveContact', currentLang)}</span>
                 </>
               )}
-            </motion.button>
+            </button>
 
             {showQrButton && (
-              <motion.button
+              <button
                 id="view-qr-button"
                 type="button"
                 onClick={() => setShowQRModal(true)}
-                whileHover={{ scale: 1.01 }}
-                whileTap={{ scale: 0.96 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-                className={`w-full mt-2.5 py-2.5 px-4 font-semibold text-xs flex items-center justify-center gap-2 border backdrop-blur-md hover:opacity-90 select-none ${getButtonRadiusClass(
+                className={`w-full mt-2.5 py-2.5 px-4 font-semibold text-xs flex items-center justify-center gap-2 border backdrop-blur-md hover:opacity-90 transition-all duration-150 hover:scale-[1.01] active:scale-[0.96] select-none ${getButtonRadiusClass(
                   theme.buttonStyle
                 )}`}
                 style={{
@@ -668,7 +650,7 @@ export function ProfileView({
               >
                 <QrCode className="w-4 h-4" />
                 <span>{t('viewQr', currentLang)}</span>
-              </motion.button>
+              </button>
             )}
 
             <p
@@ -683,14 +665,11 @@ export function ProfileView({
         {/* Stand-alone QR button ONLY if vCard/contact is enabled but text fields are empty */}
         {!hasVCard && isVCardEnabled && showQrButton && (
           <div className="w-full mb-6">
-            <motion.button
+            <button
               id="view-qr-button-stand-alone"
               type="button"
               onClick={() => setShowQRModal(true)}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.96 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-              className={`w-full py-2.5 px-4 font-semibold text-xs flex items-center justify-center gap-2 border backdrop-blur-md hover:opacity-90 select-none ${getButtonRadiusClass(
+              className={`w-full py-2.5 px-4 font-semibold text-xs flex items-center justify-center gap-2 border backdrop-blur-md hover:opacity-90 transition-all duration-150 hover:scale-[1.02] active:scale-[0.96] select-none ${getButtonRadiusClass(
                 theme.buttonStyle
               )}`}
               style={{
@@ -701,7 +680,7 @@ export function ProfileView({
             >
               <QrCode className="w-4 h-4" />
               <span>{t('profileQr', currentLang)}</span>
-            </motion.button>
+            </button>
           </div>
         )}
 

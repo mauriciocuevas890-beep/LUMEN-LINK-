@@ -56,6 +56,7 @@ import { CustomDomainSettings } from '../components/CustomDomainSettings';
 import { LanguageSettingsEditor } from '../components/LanguageSettingsEditor';
 import { generateAndDownloadVCF, parseVCardString } from '../utils/vcard';
 import { CURATED_BACKGROUND_PRESETS, CURATED_CARD_TEMPLATES } from '../utils/imageUpload';
+import { prepareProfileImagesForSave, prepareSingleImageForSave } from '../utils/storageUpload';
 import { getPublicProfileUrl, formatExternalUrl } from '../utils/urlHelper';
 import { copyToClipboard } from '../utils/clipboard';
 import { THEME_PRESETS } from '../utils/themePresets';
@@ -517,16 +518,27 @@ export function ClientPortalPage() {
         language: languageConfig,
       };
 
+      const prepared = await prepareProfileImagesForSave({
+        avatarUrl: avatarUrl.trim(),
+        theme,
+        ownerType: sourceCollection === 'users' ? 'user' : 'profile',
+        targetId: profileData.id,
+      });
+      const nextAvatarUrl = prepared.avatarUrl;
+      const nextTheme = prepared.theme;
+      if (nextAvatarUrl !== avatarUrl.trim()) setAvatarUrl(nextAvatarUrl);
+      if (nextTheme !== theme) setTheme(nextTheme);
+
       const targetCol = sourceCollection;
       const docRef = doc(db, targetCol, profileData.id);
       const payload = cleanFirestoreData({
         clientName: clientName.trim() || displayName.trim(),
         displayName: displayName.trim() || clientName.trim(),
         bio: bio.trim(),
-        avatarUrl: avatarUrl.trim(),
+        avatarUrl: nextAvatarUrl,
         customDomain: customDomain.trim(),
         isPremium,
-        theme_preferences: theme,
+        theme_preferences: nextTheme,
         vcard_details: updatedVcard,
         language: languageConfig,
         modules: cleanFirestoreData(updatedModules),
@@ -560,8 +572,8 @@ export function ClientPortalPage() {
               clientName: clientName.trim() || displayName.trim(),
               displayName: displayName.trim() || clientName.trim(),
               bio: bio.trim(),
-              avatarUrl: avatarUrl.trim(),
-              theme_preferences: theme,
+              avatarUrl: nextAvatarUrl,
+              theme_preferences: nextTheme,
               vcard_details: updatedVcard,
               language: languageConfig,
               modules: updatedModules,
@@ -2328,7 +2340,15 @@ export function ClientPortalPage() {
           setTheme((prev) => ({ ...prev, cardTemplateUrl: url }));
           if (profileData) {
             try {
-              const updatedTheme = cleanFirestoreData({ ...theme, cardTemplateUrl: url });
+              const finalUrl = await prepareSingleImageForSave(url, {
+                kind: 'template',
+                ownerType: sourceCollection === 'users' ? 'user' : 'profile',
+                targetId: profileData.id,
+              });
+              if (finalUrl !== url) {
+                setTheme((prev) => ({ ...prev, cardTemplateUrl: finalUrl }));
+              }
+              const updatedTheme = cleanFirestoreData({ ...theme, cardTemplateUrl: finalUrl });
               await setDoc(
                 doc(db, sourceCollection, profileData.id),
                 {
@@ -2346,10 +2366,18 @@ export function ClientPortalPage() {
           setAvatarUrl(url);
           if (profileData) {
             try {
+              const finalUrl = await prepareSingleImageForSave(url, {
+                kind: 'avatar',
+                ownerType: sourceCollection === 'users' ? 'user' : 'profile',
+                targetId: profileData.id,
+              });
+              if (finalUrl !== url) {
+                setAvatarUrl(finalUrl);
+              }
               await setDoc(
                 doc(db, sourceCollection, profileData.id),
                 {
-                  avatarUrl: url,
+                  avatarUrl: finalUrl,
                   updatedAt: new Date().toISOString(),
                 },
                 { merge: true }

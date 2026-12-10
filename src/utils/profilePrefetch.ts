@@ -1,18 +1,36 @@
-import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
-import { db } from '../firebase/config';
 import { UserProfile, LinkItem, ClientProfile, ThemePreferences, CachedProfileEntry } from '../types';
 import { getIdbProfile, setIdbProfile } from './localProfileDb';
+import { restGetDocument, restRunFieldEqualsQuery, restListCollection } from './firestoreRest';
 
 export type { CachedProfileEntry };
 
 const CACHE_PREFIX = 'lumen_profile_v2_';
-const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes TTL for fresh cache
+const MAX_LOCALSTORAGE_CHARS = 380_000;
 
 // 1. High-speed in-memory store for instantaneous intra-session hits
 const memoryStore = new Map<string, CachedProfileEntry>();
 
-// In-flight network deduplicator so simultaneous prefetch + mount requests merge into 1
+// In-flight network deduplicator so early prefetch + component mount merge into 1 request
 const inFlightRequests = new Map<string, Promise<CachedProfileEntry | null>>();
+const inFlightPartialStore = new Map<string, CachedProfileEntry>();
+const inFlightProfileListeners = new Map<string, Set<(partial: CachedProfileEntry) => void>>();
+
+const RESERVED_HANDLES = new Set([
+  'client',
+  'cliente',
+  'clientes',
+  'dashboard',
+  'admin',
+  'auth',
+  'login',
+  'signup',
+  'onboarding',
+  'portal',
+  'perfil',
+  'c',
+  'configurar',
+  'setup',
+]);
 
 // Helper to sanitize handles
 export function sanitizeUsername(raw: string): string {
@@ -26,20 +44,38 @@ export function sanitizeUsername(raw: string): string {
   return decoded.replace(/^@/, '').toLowerCase().trim();
 }
 
+function mapClientToUserProfile(clientData: ClientProfile, clean: string): UserProfile {
+  return {
+    uid: clientData.ownerUid || 'client',
+    username: clientData.username || clean,
+    email: '',
+    displayName: clientData.displayName || clientData.clientName,
+    bio: clientData.bio,
+    avatarUrl: clientData.avatarUrl,
+    customDomain: clientData.customDomain,
+    theme_preferences: clientData.theme_preferences,
+    vcard_details: clientData.vcard_details,
+    modules: clientData.modules,
+    language: clientData.language,
+  };
+}
+
 // 2. Synchronous optimistic/stale cache reader (0ms latency from RAM or localStorage)
 export function getCachedProfileSync(rawUsername: string): CachedProfileEntry | null {
   const clean = sanitizeUsername(rawUsername);
   if (!clean) return null;
 
-  // Check in-memory store first (Tier 1: 0ms RAM)
+  // Tier 1: In-memory RAM
   const memoryHit = memoryStore.get(clean);
   if (memoryHit) {
     return memoryHit;
   }
 
-  // Check persistent browser storage (Tier 2: localStorage / sessionStorage)
+  // Tier 2: Persistent localStorage (also support legacy sessionStorage if present)
   try {
-    const raw = sessionStorage.getItem(`${CACHE_PREFIX}${clean}`) || localStorage.getItem(`${CACHE_PREFIX}${clean}`);
+    const raw =
+      localStorage.getItem(`${CACHE_PREFIX}${clean}`) ||
+      sessionStorage.getItem(`${CACHE_PREFIX}${clean}`);
     if (raw) {
       const parsed = JSON.parse(raw) as CachedProfileEntry;
       if (parsed && parsed.profile) {
@@ -63,13 +99,15 @@ export async function getCachedProfileAsync(rawUsername: string): Promise<Cached
   if (!clean) return null;
 
   try {
-    // Check IndexedDB (Tier 3: High-capacity persistent offline store on iOS)
+    // Tier 3: IndexedDB (High-capacity persistent offline store on iOS)
     const idbHit = await getIdbProfile(clean);
     if (idbHit && idbHit.profile) {
-      // Rehydrate memory store & localStorage for instant synchronous access
       memoryStore.set(clean, idbHit);
       try {
-        localStorage.setItem(`${CACHE_PREFIX}${clean}`, JSON.stringify(idbHit));
+        const serialized = JSON.stringify(idbHit);
+        if (serialized.length < MAX_LOCALSTORAGE_CHARS) {
+          localStorage.setItem(`${CACHE_PREFIX}${clean}`, serialized);
+        }
       } catch (_) {}
       return idbHit;
     }
@@ -80,7 +118,7 @@ export async function getCachedProfileAsync(rawUsername: string): Promise<Cached
   return null;
 }
 
-// 3. Save profile and links into all tiers: Memory (L1), localStorage (L2), and IndexedDB (L3)
+// 3. Save profile and links non-blockingly across Memory (L1), localStorage (L2), and IndexedDB (L3)
 export function persistProfileCache(cleanUsername: string, entry: CachedProfileEntry): void {
   const clean = sanitizeUsername(cleanUsername);
   if (!clean || !entry.profile) return;
@@ -88,23 +126,31 @@ export function persistProfileCache(cleanUsername: string, entry: CachedProfileE
   // Tier 1: In-memory store
   memoryStore.set(clean, entry);
 
-  // Tier 2: localStorage & sessionStorage with quota safeguards
+  // Tier 2: localStorage only when lightweight (<380KB) to avoid blocking iOS main thread or exceeding quota
   try {
     const serialized = JSON.stringify(entry);
-    sessionStorage.setItem(`${CACHE_PREFIX}${clean}`, serialized);
-    localStorage.setItem(`${CACHE_PREFIX}${clean}`, serialized);
+    if (serialized.length < MAX_LOCALSTORAGE_CHARS) {
+      localStorage.setItem(`${CACHE_PREFIX}${clean}`, serialized);
+    } else {
+      // Remove stale lightweight copy if profile grew large with embedded photos; IDB handles large payloads
+      try {
+        localStorage.removeItem(`${CACHE_PREFIX}${clean}`);
+      } catch (_) {}
+    }
   } catch (e) {
     console.warn('Storage quota warning (IndexedDB handles large payloads):', e);
   }
 
-  // Tier 3: IndexedDB persistent database (No 5MB quota limit, preserves data on iOS)
-  try {
-    setIdbProfile(clean, entry).catch((err) => {
-      console.warn('Background IndexedDB write notice:', err);
-    });
-  } catch (idbErr) {
-    console.warn('IndexedDB put exception:', idbErr);
-  }
+  // Tier 3: Defer IndexedDB write slightly so initial paint/interaction never contends with IDB transaction
+  setTimeout(() => {
+    try {
+      setIdbProfile(clean, entry).catch((err) => {
+        console.warn('Background IndexedDB write notice:', err);
+      });
+    } catch (idbErr) {
+      console.warn('IndexedDB put exception:', idbErr);
+    }
+  }, 0);
 }
 
 // 4. Default theme for optimistic UI render
@@ -144,20 +190,65 @@ export function createOptimisticProfile(rawUsername: string): UserProfile {
   };
 }
 
-// 6. Fast asynchronous Firestore prefetcher with query parallelization & deduplication
-export async function prefetchProfileData(rawUsername: string): Promise<CachedProfileEntry | null> {
+export interface PrefetchOptions {
+  forceRefresh?: boolean;
+  onProfileReady?: (partial: CachedProfileEntry) => void;
+}
+
+// 6. Ultra-fast HTTP/2 Firestore REST prefetcher (bypasses iOS Safari WebChannel handshake stall)
+export async function prefetchProfileData(
+  rawUsername: string,
+  options?: PrefetchOptions
+): Promise<CachedProfileEntry | null> {
   const clean = sanitizeUsername(rawUsername);
   if (!clean) return null;
 
-  // Ignore reserved system URLs
-  if (['client', 'cliente', 'dashboard', 'admin', 'auth', 'portal', 'perfil', 'c'].includes(clean)) {
+  if (
+    RESERVED_HANDLES.has(clean) ||
+    /\.(png|jpe?g|gif|svg|ico|json|webmanifest|xml|txt|js|css|map)$/i.test(clean)
+  ) {
     return null;
   }
 
-  // Check if we have an in-flight promise already running for this user
-  if (inFlightRequests.has(clean)) {
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const onProfileReady = options?.onProfileReady;
+
+  // Deduplicate concurrent requests (e.g. initEarlyProfilePrefetch + PublicProfilePage mount)
+  if (!forceRefresh && inFlightRequests.has(clean)) {
+    const existingPartial = inFlightPartialStore.get(clean);
+    if (existingPartial && onProfileReady) {
+      onProfileReady(existingPartial);
+    } else if (onProfileReady) {
+      let listeners = inFlightProfileListeners.get(clean);
+      if (!listeners) {
+        listeners = new Set();
+        inFlightProfileListeners.set(clean, listeners);
+      }
+      listeners.add(onProfileReady);
+    }
     return inFlightRequests.get(clean)!;
   }
+
+  if (onProfileReady) {
+    let listeners = inFlightProfileListeners.get(clean);
+    if (!listeners) {
+      listeners = new Set();
+      inFlightProfileListeners.set(clean, listeners);
+    }
+    listeners.add(onProfileReady);
+  }
+
+  const notifyPartialReady = (partial: CachedProfileEntry) => {
+    inFlightPartialStore.set(clean, partial);
+    const listeners = inFlightProfileListeners.get(clean);
+    if (listeners) {
+      listeners.forEach((cb) => {
+        try {
+          cb(partial);
+        } catch (_) {}
+      });
+    }
+  };
 
   const fetchPromise = (async (): Promise<CachedProfileEntry | null> => {
     try {
@@ -165,75 +256,123 @@ export async function prefetchProfileData(rawUsername: string): Promise<CachedPr
       let profileId: string | null = null;
       let loadedProfile: UserProfile | null = null;
       let docSource: 'profiles' | 'users' | null = null;
+      let speculativeLinksPromise: Promise<Array<{ id: string; data: Omit<LinkItem, 'id'> }>> | null = null;
 
-      // PARALLEL STEP 1: Direct document lookups across profiles, usernames, and users collections
-      const [profileSnapRes, usernameSnapRes, userSnapRes] = await Promise.allSettled([
-        getDoc(doc(db, 'profiles', clean)),
-        getDoc(doc(db, 'usernames', clean)),
-        getDoc(doc(db, 'users', clean)),
+      // SINGLE PARALLEL BURST: Resolve direct IDs, username index, and username field queries together
+      const [
+        profileDirectRes,
+        profilesQueryRes,
+        usernameSnapRes,
+        userDirectRes,
+        usersQueryRes,
+      ] = await Promise.allSettled([
+        restGetDocument<ClientProfile>('profiles', clean),
+        restRunFieldEqualsQuery<ClientProfile>('profiles', 'username', clean, 1),
+        restGetDocument<Record<string, any>>('usernames', clean),
+        restGetDocument<UserProfile>('users', clean),
+        restRunFieldEqualsQuery<UserProfile>('users', 'username', clean, 1),
       ]);
 
-      // Check direct 'profiles' collection
-      if (profileSnapRes.status === 'fulfilled' && profileSnapRes.value.exists()) {
-        const clientData = profileSnapRes.value.data() as ClientProfile;
-        profileId = profileSnapRes.value.id;
+      // 1. Direct doc in 'profiles'
+      if (profileDirectRes.status === 'fulfilled' && profileDirectRes.value) {
+        const clientData = profileDirectRes.value.data;
+        profileId = profileDirectRes.value.id;
         userUid = clientData.ownerUid || 'client';
         docSource = 'profiles';
+        loadedProfile = mapClientToUserProfile(clientData, clean);
+      }
+
+      // 2. Query match in 'profiles'
+      if (
+        !loadedProfile &&
+        profilesQueryRes.status === 'fulfilled' &&
+        profilesQueryRes.value.length > 0
+      ) {
+        const docHit = profilesQueryRes.value[0];
+        const clientData = docHit.data;
+        profileId = docHit.id;
+        userUid = clientData.ownerUid || 'client';
+        docSource = 'profiles';
+        loadedProfile = mapClientToUserProfile(clientData, clean);
+      }
+
+      // 3. Direct doc in 'users'
+      if (!loadedProfile && userDirectRes.status === 'fulfilled' && userDirectRes.value) {
+        const uData = userDirectRes.value.data;
+        userUid = uData.uid || userDirectRes.value.id;
+        docSource = 'users';
         loadedProfile = {
-          uid: userUid || 'client',
-          username: clientData.username || clean,
-          email: '',
-          displayName: clientData.displayName || clientData.clientName,
-          bio: clientData.bio,
-          avatarUrl: clientData.avatarUrl,
-          theme_preferences: clientData.theme_preferences,
-          vcard_details: clientData.vcard_details,
-          modules: clientData.modules,
+          ...uData,
+          uid: userUid,
+          username: uData.username || clean,
         };
       }
 
-      // Check fast username registry index
-      if (!loadedProfile && usernameSnapRes.status === 'fulfilled' && usernameSnapRes.value.exists()) {
-        const unameData = usernameSnapRes.value.data();
-        const targetProfileId = unameData?.profileId || null;
-        const targetUid = unameData?.uid || null;
+      // 4. Query match in 'users'
+      if (
+        !loadedProfile &&
+        usersQueryRes.status === 'fulfilled' &&
+        usersQueryRes.value.length > 0
+      ) {
+        const docHit = usersQueryRes.value[0];
+        const uData = docHit.data;
+        userUid = uData.uid || docHit.id;
+        docSource = 'users';
+        loadedProfile = {
+          ...uData,
+          uid: userUid,
+          username: uData.username || clean,
+        };
+      }
+
+      // 5. Fast username pointer index ('usernames/{clean}') — fetch profile AND links in parallel
+      if (!loadedProfile && usernameSnapRes.status === 'fulfilled' && usernameSnapRes.value) {
+        const unameData = usernameSnapRes.value.data;
+        const targetProfileId: string | null =
+          typeof unameData?.profileId === 'string' && unameData.profileId ? unameData.profileId : null;
+        const targetUid: string | null =
+          typeof unameData?.uid === 'string' && unameData.uid ? unameData.uid : null;
 
         if (targetProfileId) {
+          // Start fetching links at the exact same moment as the profile doc
+          speculativeLinksPromise = restRunFieldEqualsQuery<Omit<LinkItem, 'id'>>(
+            'links',
+            'profileId',
+            targetProfileId
+          ).catch(() => []);
+
           try {
-            const pSnap = await getDoc(doc(db, 'profiles', targetProfileId));
-            if (pSnap.exists()) {
-              const cData = pSnap.data() as ClientProfile;
-              profileId = pSnap.id;
-              userUid = cData.ownerUid || targetUid || 'client';
+            const pHit = await restGetDocument<ClientProfile>('profiles', targetProfileId);
+            if (pHit) {
+              profileId = pHit.id;
+              userUid = pHit.data.ownerUid || targetUid || 'client';
               docSource = 'profiles';
-              loadedProfile = {
-                uid: userUid || 'client',
-                username: cData.username || clean,
-                email: '',
-                displayName: cData.displayName || cData.clientName,
-                bio: cData.bio,
-                avatarUrl: cData.avatarUrl,
-                theme_preferences: cData.theme_preferences,
-                vcard_details: cData.vcard_details,
-                modules: cData.modules,
-              };
+              loadedProfile = mapClientToUserProfile(pHit.data, clean);
             }
           } catch (e) {
-            console.warn('Index resolve error:', e);
+            console.warn('Index profile resolve error:', e);
           }
         }
 
         if (!loadedProfile && targetUid) {
+          if (!speculativeLinksPromise) {
+            speculativeLinksPromise = restRunFieldEqualsQuery<Omit<LinkItem, 'id'>>(
+              'links',
+              'uid',
+              targetUid
+            ).catch(() => []);
+          }
+
           try {
-            const uSnap = await getDoc(doc(db, 'users', targetUid));
-            if (uSnap.exists()) {
-              const uData = uSnap.data() as UserProfile;
-              userUid = uData.uid || targetUid;
+            const uHit = await restGetDocument<UserProfile>('users', targetUid);
+            if (uHit) {
+              const resolvedUid = uHit.data.uid || targetUid;
+              userUid = resolvedUid;
               docSource = 'users';
               loadedProfile = {
-                ...uData,
-                uid: userUid || targetUid,
-                username: uData.username || clean,
+                ...uHit.data,
+                uid: resolvedUid,
+                username: uHit.data.username || clean,
               };
             }
           } catch (e) {
@@ -242,56 +381,60 @@ export async function prefetchProfileData(rawUsername: string): Promise<CachedPr
         }
       }
 
-      // Check direct 'users' collection
-      if (!loadedProfile && userSnapRes.status === 'fulfilled' && userSnapRes.value.exists()) {
-        const uData = userSnapRes.value.data() as UserProfile;
-        userUid = uData.uid || userSnapRes.value.id;
-        docSource = 'users';
-        loadedProfile = {
-          ...uData,
-          uid: userUid || userSnapRes.value.id,
-          username: uData.username || clean,
-        };
-      }
-
-      // PARALLEL STEP 2: Query by username field if not a direct match
+      // 6. Rare fallback scan ONLY if all targeted REST lookups missed (casing/clientName fallback)
       if (!loadedProfile) {
         try {
-          const [profilesQuerySnap, usersQuerySnap] = await Promise.all([
-            getDocs(query(collection(db, 'profiles'), where('username', '==', clean))),
-            getDocs(query(collection(db, 'users'), where('username', '==', clean))),
+          const [allProfilesRes, allUsersRes] = await Promise.allSettled([
+            restListCollection<ClientProfile>('profiles', 100),
+            restListCollection<UserProfile>('users', 100),
           ]);
 
-          if (!profilesQuerySnap.empty) {
-            const docSnap = profilesQuerySnap.docs[0];
-            const clientData = docSnap.data() as ClientProfile;
-            profileId = docSnap.id;
-            userUid = clientData.ownerUid || 'client';
-            docSource = 'profiles';
-            loadedProfile = {
-              uid: userUid || 'client',
-              username: clientData.username || clean,
-              email: '',
-              displayName: clientData.displayName || clientData.clientName,
-              bio: clientData.bio,
-              avatarUrl: clientData.avatarUrl,
-              theme_preferences: clientData.theme_preferences,
-              vcard_details: clientData.vcard_details,
-              modules: clientData.modules,
-            };
-          } else if (!usersQuerySnap.empty) {
-            const docSnap = usersQuerySnap.docs[0];
-            const uData = docSnap.data() as UserProfile;
-            userUid = uData.uid || docSnap.id;
-            docSource = 'users';
-            loadedProfile = {
-              ...uData,
-              uid: userUid || docSnap.id,
-              username: uData.username || clean,
-            };
+          if (allProfilesRes.status === 'fulfilled') {
+            for (const docHit of allProfilesRes.value) {
+              const d = docHit.data;
+              const u = (d.username || '').toLowerCase().trim();
+              const cn = (d.clientName || '').toLowerCase().trim();
+              const dn = (d.displayName || '').toLowerCase().trim();
+
+              if (
+                u === clean ||
+                docHit.id.toLowerCase() === clean ||
+                (cn && (cn === clean || cn.replace(/\s+/g, '') === clean)) ||
+                (dn && (dn === clean || dn.replace(/\s+/g, '') === clean))
+              ) {
+                profileId = docHit.id;
+                userUid = d.ownerUid || 'client';
+                docSource = 'profiles';
+                loadedProfile = mapClientToUserProfile(d, clean);
+                break;
+              }
+            }
           }
-        } catch (e) {
-          console.warn('Query by username error:', e);
+
+          if (!loadedProfile && allUsersRes.status === 'fulfilled') {
+            for (const docHit of allUsersRes.value) {
+              const uData = docHit.data;
+              const u = (uData.username || '').toLowerCase().trim();
+              const dn = (uData.displayName || '').toLowerCase().trim();
+
+              if (
+                u === clean ||
+                docHit.id.toLowerCase() === clean ||
+                (dn && dn === clean)
+              ) {
+                userUid = uData.uid || docHit.id;
+                docSource = 'users';
+                loadedProfile = {
+                  ...uData,
+                  uid: userUid,
+                  username: uData.username || clean,
+                };
+                break;
+              }
+            }
+          }
+        } catch (fallbackErr) {
+          console.warn('Collection fallback scan error:', fallbackErr);
         }
       }
 
@@ -299,35 +442,48 @@ export async function prefetchProfileData(rawUsername: string): Promise<CachedPr
         return null;
       }
 
-      // Fetch links in parallel
+      userUid = userUid || loadedProfile.uid || 'client';
+
+      // Notify UI immediately so header/avatar/theme/vCard paint BEFORE links finish loading
+      notifyPartialReady({
+        profile: loadedProfile,
+        links: [],
+        docSource: docSource || 'profiles',
+        userUid,
+        profileId,
+        timestamp: Date.now(),
+      });
+
+      // Fetch links via fast HTTP/2 REST API (or await the speculative request already in flight)
       const links: LinkItem[] = [];
       try {
-        const linksRef = collection(db, 'links');
-
-        // Priority 1: Query by profileId
         if (profileId && profileId !== 'main') {
-          const pSnap = await getDocs(query(linksRef, where('profileId', '==', profileId)));
-          pSnap.forEach((d) => {
-            links.push({ id: d.id, ...(d.data() as Omit<LinkItem, 'id'>) });
-          });
+          const linkDocs = speculativeLinksPromise
+            ? await speculativeLinksPromise
+            : await restRunFieldEqualsQuery<Omit<LinkItem, 'id'>>('links', 'profileId', profileId);
+
+          for (const d of linkDocs) {
+            links.push({ id: d.id, ...d.data });
+          }
         }
 
-        // Priority 2: Fallback query by userUid
         if (links.length === 0 && userUid && userUid !== 'client') {
-          const uSnap = await getDocs(query(linksRef, where('uid', '==', userUid)));
-          uSnap.forEach((d) => {
-            const data = d.data() as Omit<LinkItem, 'id'>;
+          const uLinkDocs =
+            !profileId && speculativeLinksPromise
+              ? await speculativeLinksPromise
+              : await restRunFieldEqualsQuery<Omit<LinkItem, 'id'>>('links', 'uid', userUid);
+
+          for (const d of uLinkDocs) {
+            const data = d.data;
             const linkProfileId = data.profileId || 'main';
             if (profileId && profileId !== 'main') {
               if (linkProfileId === profileId) {
                 links.push({ id: d.id, ...data });
               }
-            } else {
-              if (linkProfileId === 'main') {
-                links.push({ id: d.id, ...data });
-              }
+            } else if (linkProfileId === 'main') {
+              links.push({ id: d.id, ...data });
             }
-          });
+          }
         }
 
         links.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -339,7 +495,7 @@ export async function prefetchProfileData(rawUsername: string): Promise<CachedPr
         profile: loadedProfile,
         links,
         docSource: docSource || 'profiles',
-        userUid: userUid || 'client',
+        userUid,
         profileId,
         timestamp: Date.now(),
       };
@@ -351,6 +507,8 @@ export async function prefetchProfileData(rawUsername: string): Promise<CachedPr
       return null;
     } finally {
       inFlightRequests.delete(clean);
+      inFlightPartialStore.delete(clean);
+      inFlightProfileListeners.delete(clean);
     }
   })();
 
@@ -358,30 +516,37 @@ export async function prefetchProfileData(rawUsername: string): Promise<CachedPr
   return fetchPromise;
 }
 
-// 7. Early initialization hook to prefetch based on initial window URL
+// 7. Early initialization hook to start network fetch immediately before React mounts
 export function initEarlyProfilePrefetch(): void {
   if (typeof window === 'undefined') return;
 
   try {
     const pathname = window.location.pathname;
     const parts = pathname.split('/').filter(Boolean);
-    if (parts.length === 0) return;
-
     let targetHandle: string | null = null;
+
     if (parts.length === 1) {
       const first = parts[0];
-      if (!['client', 'cliente', 'dashboard', 'admin', 'auth', 'onboarding'].includes(first.toLowerCase())) {
+      if (first.startsWith('@')) {
+        targetHandle = first.slice(1);
+      } else if (!RESERVED_HANDLES.has(first.toLowerCase())) {
         targetHandle = first;
       }
-    } else if (['u', 'user', 'profile', 'p'].includes(parts[0].toLowerCase()) && parts[1]) {
+    } else if (parts.length >= 2 && ['u', 'user', 'profile', 'p'].includes(parts[0].toLowerCase())) {
       targetHandle = parts[1];
+    } else if (parts.length === 0 && window.location.search) {
+      const params = new URLSearchParams(window.location.search);
+      targetHandle =
+        params.get('u') ||
+        params.get('username') ||
+        params.get('p') ||
+        params.get('profile') ||
+        params.get('client');
     }
 
     if (targetHandle) {
-      // Fire prefetch immediately in background without blocking main thread
-      setTimeout(() => {
-        prefetchProfileData(targetHandle!);
-      }, 0);
+      // Fire network fetch synchronously right now in parallel with React boot
+      void prefetchProfileData(targetHandle);
     }
   } catch (e) {
     console.warn('Early prefetch init error:', e);

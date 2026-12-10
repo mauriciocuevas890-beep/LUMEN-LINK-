@@ -74,6 +74,7 @@ import { BackupRestoreManager } from '../components/BackupRestoreManager';
 import { THEME_PRESETS } from '../utils/themePresets';
 import { PREMADE_PROFILE_TEMPLATES } from '../utils/premadeTemplates';
 import { CURATED_BACKGROUND_PRESETS, CURATED_CARD_TEMPLATES } from '../utils/imageUpload';
+import { prepareProfileImagesForSave, prepareSingleImageForSave } from '../utils/storageUpload';
 import { downloadVCard, generateAndDownloadVCF, parseVCardString } from '../utils/vcard';
 import { cleanFirestoreData } from '../utils/cleanFirestoreData';
 import { LinkPresetsSelector } from '../components/LinkPresetsSelector';
@@ -505,16 +506,30 @@ export function DashboardPage() {
     setIsSavingAppearance(true);
     setSaveErrorMsg(null);
     try {
+      const targetId =
+        activeClientId === 'main' ? currentUser?.uid || profile?.uid || '' : activeClient?.id || '';
+      const ownerType = activeClientId === 'main' ? 'user' : 'profile';
+      const prepared = await prepareProfileImagesForSave({
+        avatarUrl: avatarUrl.trim(),
+        theme: localTheme,
+        ownerType,
+        targetId,
+      });
+      const nextAvatarUrl = prepared.avatarUrl;
+      const nextTheme = prepared.theme;
+      if (nextAvatarUrl !== avatarUrl.trim()) setAvatarUrl(nextAvatarUrl);
+      if (nextTheme !== localTheme) setLocalTheme(nextTheme);
+
       if (activeClientId === 'main') {
         const updatedModules: ProfileModulesConfig = {
           ...(profile?.modules || {}),
           videoEmbed: localVideoEmbed,
         };
         await updateFullProfile({
-          theme_preferences: localTheme,
+          theme_preferences: nextTheme,
           displayName: displayName.trim(),
           bio: bio.trim(),
-          avatarUrl: avatarUrl.trim(),
+          avatarUrl: nextAvatarUrl,
           vcard_details: vcardForm,
           modules: updatedModules,
         });
@@ -524,10 +539,10 @@ export function DashboardPage() {
           videoEmbed: localVideoEmbed,
         };
         await updateClient(activeClient.id, {
-          theme_preferences: localTheme,
+          theme_preferences: nextTheme,
           displayName: displayName.trim(),
           bio: bio.trim(),
-          avatarUrl: avatarUrl.trim(),
+          avatarUrl: nextAvatarUrl,
           vcard_details: vcardForm,
           modules: updatedModules,
         });
@@ -3594,11 +3609,23 @@ export function DashboardPage() {
           onSaveCardTemplate={async (url) => {
             setLocalTheme((prev) => ({ ...prev, cardTemplateUrl: url }));
             try {
+              const targetId =
+                activeClientId === 'main'
+                  ? currentUser?.uid || profile?.uid || ''
+                  : activeClient?.id || '';
+              const finalUrl = await prepareSingleImageForSave(url, {
+                kind: 'template',
+                ownerType: activeClientId === 'main' ? 'user' : 'profile',
+                targetId,
+              });
+              if (finalUrl !== url) {
+                setLocalTheme((prev) => ({ ...prev, cardTemplateUrl: finalUrl }));
+              }
               if (activeClientId === 'main') {
-                await updateTheme({ ...localTheme, cardTemplateUrl: url });
+                await updateTheme({ ...localTheme, cardTemplateUrl: finalUrl });
               } else if (activeClient) {
                 await updateClient(activeClient.id, {
-                  theme_preferences: { ...localTheme, cardTemplateUrl: url },
+                  theme_preferences: { ...localTheme, cardTemplateUrl: finalUrl },
                 });
               }
               setSaveSuccessMsg('Plantilla de tarjeta guardada con éxito.');
@@ -3612,10 +3639,22 @@ export function DashboardPage() {
           onSaveAvatar={async (url) => {
             setAvatarUrl(url);
             try {
+              const targetId =
+                activeClientId === 'main'
+                  ? currentUser?.uid || profile?.uid || ''
+                  : activeClient?.id || '';
+              const finalUrl = await prepareSingleImageForSave(url, {
+                kind: 'avatar',
+                ownerType: activeClientId === 'main' ? 'user' : 'profile',
+                targetId,
+              });
+              if (finalUrl !== url) {
+                setAvatarUrl(finalUrl);
+              }
               if (activeClientId === 'main') {
-                await updateBasicProfile({ avatarUrl: url });
+                await updateBasicProfile({ avatarUrl: finalUrl });
               } else if (activeClient) {
-                await updateClient(activeClient.id, { avatarUrl: url });
+                await updateClient(activeClient.id, { avatarUrl: finalUrl });
               }
               setSaveSuccessMsg('Foto de perfil guardada con éxito.');
               setTimeout(() => setSaveSuccessMsg(null), 3000);
